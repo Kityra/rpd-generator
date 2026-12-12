@@ -354,7 +354,7 @@
 
 /* --- Модель деятельности: чипы, карточки, «почему здесь», матрица --- */
 @keyframes portal-enter {
-    from { opacity: .78; translate: 0 var(--enter-offset, 3px); }
+    from { opacity: .35; translate: 0 var(--enter-offset, 3px); }
     to { opacity: 1; translate: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
