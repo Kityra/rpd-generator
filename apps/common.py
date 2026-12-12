@@ -57,6 +57,19 @@ def local_users(settings: Settings) -> LocalUserRepository | None:
     return local_directory(str(path.resolve()), path.stat().st_mtime)
 
 
+def source_example(label: str, relative_path: str, mime: str) -> None:
+    path = Path(__file__).resolve().parents[1] / relative_path
+    st.download_button(
+        label,
+        path.read_bytes(),
+        path.name,
+        mime,
+        icon=":material/download:",
+        type="tertiary",
+        on_click="ignore",
+    )
+
+
 def composer(label, key):
     msg = st.chat_input(
         label,
@@ -77,7 +90,7 @@ def composer(label, key):
     return msg.text.strip(), files
 
 
-async def authenticated(roles, render, account):
+async def authenticated(roles, render, account, login_title):
     settings = Settings()
     engine = make_engine(settings.app_database_url)
     user_engine = None
@@ -118,7 +131,7 @@ async def authenticated(roles, render, account):
         auth = AuthService(
             settings, users, ExistingPasswordVerifier(settings.hash_scheme), factory
         )
-        actor = await require_role(auth, roles, account=account)
+        actor = await require_role(auth, roles, account=account, login_title=login_title)
         await render(actor, settings, factory, users)
     finally:
         if user_engine is not None:
@@ -143,10 +156,9 @@ def portal(title, roles, render):
             width="content",
             gap="small",
         )
-    st.title(title)
     try:
         ensure_schema(Settings().app_database_url)
-        run_async(authenticated(roles, render, account))
+        run_async(authenticated(roles, render, account, title))
     except (DirectoryError, DatabaseSetupError) as error:
         st.error(str(error))
     except ValidationError:

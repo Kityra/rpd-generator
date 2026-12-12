@@ -22,6 +22,20 @@ from storage.models import Base, Course, ExpertInvitation, Interview, now
 
 
 class PortalUITests(unittest.TestCase):
+    def test_empty_knowledge_map_has_one_message_and_no_empty_selector(self):
+        for models in ({}, {"p": {"areas": {}}}):
+            with self.subTest(models=models):
+                app = AppTest.from_string(
+                    "from apps.head_app import knowledge_map\n"
+                    f"knowledge_map({models!r})",
+                    default_timeout=30,
+                ).run()
+                self.assertFalse(app.exception)
+                self.assertEqual(len(app.info), 1)
+                self.assertFalse(app.selectbox)
+                self.assertFalse(app.dataframe)
+                self.assertFalse(app.subheader)
+
     def test_composer_accepts_attachment_only_and_enforces_file_limit(self):
         upload = SimpleNamespace(
             name=r"folder\plan.txt", getvalue=lambda: "Добавить SQL".encode("utf-8-sig")
@@ -159,6 +173,7 @@ class PortalUITests(unittest.TestCase):
                 app.text_input[1].set_value("fixture")
                 app.button[0].click().run()
                 self.assertFalse(app.exception)
+                self.assertFalse(app.title)
                 self.assertIn(
                     "Создать курс",
                     [b.label for b in app.button],
@@ -181,10 +196,25 @@ class PortalUITests(unittest.TestCase):
                     b for b in app.sidebar.button if b.label == "Модель деятельности"
                 ).click().run()
                 self.assertIn(
-                    "Модель деятельности «Инженер данных»",
+                    "Модель деятельности",
                     [heading.value for heading in app.header],
                 )
+                self.assertIn("Инженер данных", app.selectbox(key="profession_id").options)
+                app.sidebar.button(key="nav-management-sources").click().run()
+                self.assertFalse(app.exception)
+                self.assertEqual(
+                    [b.label for b in app.get("download_button")][:2],
+                    ["Скачать пример профстандарта", "Скачать шаблон CSV"],
+                )
                 app.sidebar.button(key="nav-management-program").click().run()
+                app.sidebar.button(key="management-toggle").click().run()
+                self.assertFalse(any(
+                    (button.key or "").startswith("nav-management-")
+                    for button in app.sidebar.button
+                ))
+                self.assertTrue(app.selectbox(key="program_id"))
+                app.sidebar.button(key="management-toggle").click().run()
+                self.assertEqual(app.session_state["head_screen"], "program")
                 app.selectbox(key="program_id").set_value("second").run()
                 self.assertFalse(app.exception)
                 self.assertIn(

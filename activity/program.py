@@ -36,6 +36,7 @@ RULE_LABELS = {
     "R7": "Сигнал по профилю",
 }
 BAD_STATUSES = frozenset({"rejected", "hypothesis"})
+SIGNAL_NOTE = "Вакансии запаздывают, эксперты дают опережающий сигнал."
 SIGNAL_LABELS = {
     "risk": "Профиль под риском",
     "transforming": "Профиль трансформируется",
@@ -577,10 +578,7 @@ def analyse(
                 "R7",
                 model["profession"]["name"],
                 f"{SIGNAL_LABELS[signal['label']]}: «{model['profession']['name']}».",
-                lines
-                + [
-                    "Вакансии запаздывают, эксперты дают опережающий сигнал. Это повод для обсуждения, а не приговор."
-                ],
+                lines + [SIGNAL_NOTE],
                 [
                     evidence_task(profession_id, model["tasks"][task_id])
                     for task_id in signal["tasks"]["falling"]

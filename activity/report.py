@@ -16,10 +16,10 @@ from activity.engine import (
     percent,
 )
 from activity.experts import COMPANY_SIZE_LABELS, ROLE_KIND_LABELS
-from activity.program import PART_LABELS, RULE_LABELS, SIGNAL_LABELS, signal_lines
+from activity.program import PART_LABELS, RULE_LABELS, SIGNAL_LABELS, SIGNAL_NOTE, signal_lines
 
 DEMO_NOTE = "ДЕМО: синтетические данные. Не является результатом реального опроса или анализа рынка."
-DISCLAIMER = "Вакансии запаздывают, эксперты дают опережающий сигнал. Это повод для обсуждения, а не приговор."
+DISCLAIMER = SIGNAL_NOTE
 DECISION_LABELS = {
     "accepted": "принято",
     "rejected": "отклонено",

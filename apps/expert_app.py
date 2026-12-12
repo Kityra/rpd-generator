@@ -15,7 +15,6 @@ from storage.workflow import SqlWorkflowStore
 
 
 async def render(actor, settings, factory, users):
-    st.sidebar.text(actor.display_name)
     survey_tab, interview_tab = st.tabs(
         ["Анкета модели деятельности", "Интервью по курсам"]
     )

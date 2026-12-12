@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from activity.rpd_bridge import origin_note
 from apps.boundary_review import boundary_review
-from apps.common import composer, portal
+from apps.common import composer, portal, source_example
 from apps.head_app import render_management
 from apps.presentation import course_progress, source_weights_panel, status_badge
 from apps.teacher_programs import knowledge_screen, my_disciplines
@@ -236,12 +236,13 @@ def market_report(analysis):
 
 async def market_actions(actor, factory, course, analysis, subjects):
     with st.expander("Загрузка рыночных данных и настройка соответствий"):
-        st.caption(
-            "JSON или CSV с навыками (skill, weight, vacancies) или вакансиями (title, skills). "
-            "Шаблоны — в папке templates/ репозитория. Цифры считает программа, модель их не задаёт."
-        )
+        with st.container(horizontal=True, gap="small"):
+            source_example("Навыки · CSV", "templates/market_skills.csv", "text/csv")
+            source_example("Вакансии · CSV", "templates/market_vacancies.csv", "text/csv")
+            source_example("Шаблон JSON", "templates/market_data.json", "application/json")
         upload = st.file_uploader(
-            "Загрузить файл", type=["json", "csv"], key=f"market-{course.id}"
+            "Загрузить файл", type=["json", "csv"], key=f"market-{course.id}",
+            help="Для навыков укажите skill, weight, vacancies. Для вакансий — title и skills.",
         )
         if upload is not None and st.button(
             "Сохранить рыночные данные", key=f"market-save-{course.id}"
@@ -776,7 +777,8 @@ async def render(actor, settings, factory, users):
     count = sum(n.read_at is None for n in notices)
     if requested := st.query_params.get("profession"):
         st.session_state.update(
-            screen="management", profession_id=requested, head_screen="model"
+            screen="management", profession_id=requested, head_screen="model",
+            management_expanded=True,
         )
         del st.query_params["profession"]
     if requested := st.query_params.get("course"):
@@ -794,7 +796,10 @@ async def render(actor, settings, factory, users):
         st.session_state.screen = "list"
         st.rerun()
     if st.sidebar.button(
-        "Создать курс", type="primary", icon=":material/add:", width="stretch"
+        "Создать курс",
+        type="secondary" if screen == "create" else "primary",
+        icon=":material/add:",
+        width="stretch",
     ):
         st.session_state.screen = "create"
         st.rerun()
@@ -814,17 +819,20 @@ async def render(actor, settings, factory, users):
     ):
         st.session_state.screen = "map"
         st.rerun()
+    expanded = screen == "management" and st.session_state.get("management_expanded", True)
     if st.sidebar.button(
         "Управление программами",
-        icon=":material/account_tree:",
+        key="management-toggle",
+        icon=":material/expand_more:" if expanded else ":material/chevron_right:",
+        help="Свернуть разделы" if expanded else "Развернуть разделы",
         width="stretch",
-        type="secondary" if screen == "management" else "tertiary",
+        type="secondary" if screen == "management" and not expanded else "tertiary",
     ):
-        st.session_state.screen = "management"
+        st.session_state.update(screen="management", management_expanded=not expanded)
         st.rerun()
     screen = st.session_state.get("screen", "list")
     if screen == "management":
-        await render_management(actor, factory, users)
+        await render_management(actor, factory, users, expanded=expanded)
         return
     if screen == "programs":
         await my_disciplines(actor, factory)

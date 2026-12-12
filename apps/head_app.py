@@ -39,12 +39,12 @@ from activity.report import (
 from apps.activity_ui import (
     demo_banner,
     kpis,
-    needed_hint,
     quotes_html,
     status_bar,
     task_detail,
     task_label,
 )
+from apps.common import source_example
 from storage.activity_models import (
     ActivityExpert,
     ActivityMergeLog,
@@ -96,7 +96,6 @@ async def choose_profession(factory) -> Profession | None:
 
 async def screen_professions(actor, factory):
     st.header("Профессии")
-    st.caption("Модели деятельности профессий доступны методистам.")
     async with factory() as db:
         rows = await professions_list(db)
         summaries = store.latest_versions_query().with_only_columns(
@@ -129,13 +128,20 @@ async def screen_professions(actor, factory):
                     tasks = sum(
                         count for key, count in statuses.items() if key != "control"
                     )
-                    st.html(status_bar(statuses))
-                    st.write(
-                        f"Версия {version.number} на {version.as_of:%d.%m.%Y}: подтверждено "
-                        f"{statuses.get('confirmed', 0) + statuses.get('confirmed_early', 0)} из {tasks} задач, "
-                        f"спорных {statuses.get('disputed', 0)}. Экспертов: приглашено {experts.get(row.id, 0)}, "
-                        f"надёжных {version.counts.get('experts', 0)}."
-                    )
+                    if tasks:
+                        st.html(status_bar(statuses))
+                        st.write(
+                            f"Версия {version.number} от {version.as_of:%d.%m.%Y} · "
+                            f"Подтверждено {statuses.get('confirmed', 0) + statuses.get('confirmed_early', 0)} "
+                            f"из {tasks} · Спорных задач: {statuses.get('disputed', 0)}"
+                        )
+                    else:
+                        st.write("В модели пока нет задач.")
+                    if experts.get(row.id):
+                        st.caption(
+                            f"Приглашено экспертов: {experts[row.id]} · "
+                            f"Надёжных: {version.counts.get('experts', 0)}"
+                        )
                 else:
                     st.write("Модель ещё не собрана: загрузите источники.")
                 if st.button(
@@ -165,19 +171,20 @@ async def screen_professions(actor, factory):
 
 
 async def screen_model(factory):
-    profession = await choose_profession(factory)
+    st.header("Модель деятельности")
+    selector, action = st.columns([3, 1], vertical_alignment="bottom")
+    with selector:
+        profession = await choose_profession(factory)
     if profession is None:
         return
     demo_banner(profession.is_demo)
     async with factory() as db:
         version = await store.latest_version(db, profession.id)
-    head, action = st.columns([3, 1], vertical_alignment="bottom")
-    head.header(f"Модель деятельности «{profession.name}»")
     if action.button(
         "Пересчитать модель",
         icon=":material/refresh:",
         width="stretch",
-        help="Пересчёт по текущим источникам, голосам и config/activity_model.yaml",
+        help="Учесть текущие источники и голоса экспертов",
     ):
         with st.spinner("Считаем метрики, статусы и тренды"):
             await store.link_claims(factory, profession.id)
@@ -188,60 +195,47 @@ async def screen_model(factory):
         return
     content = version.content
     tasks = content["tasks"]
-    statuses = Counter(task["status"] for task in tasks.values())
-    experts = content["experts"]
-    st.caption(
-        f"Версия {version.number} на {content['as_of']} · правила {content['config_hash'][:10]} · "
-        f"данные {content['input_hash'][:10]}. Статусы и тренды считает код, LLM только извлекает утверждения."
-    )
+    statuses = Counter(t["status"] for t in tasks.values() if not t["is_control"])
+    st.caption(f"Версия {version.number} · {version.as_of:%d.%m.%Y}")
+    if not statuses:
+        st.info("В модели пока нет задач. Проверьте источники и пересчитайте модель.")
+        st.subheader("Дополнительно")
+        model_details(content)
+        return
     kpis(
         [
             (statuses["confirmed"] + statuses["confirmed_early"], "подтверждено"),
             (statuses["preliminary"], "предварительно"),
             (statuses["disputed"], "спорно"),
             (statuses["rejected"], "отклонено"),
-            (statuses["hypothesis"], "гипотезы"),
-            (
-                f"{experts['reliable']} / {len(experts['excluded'])}",
-                "экспертов надёжных / исключено",
-            ),
-            (content["passport"]["employers_now"], "работодателей за год"),
         ]
     )
-    labels = [
-        "Модель",
-        "Спорные",
-        "Отклонено",
-        "Гипотезы",
-        "Отброшено при извлечении",
-        "Исключённые эксперты",
-        "Паспорт данных",
-        "Изменения",
-    ]
-    tabs = st.tabs(labels)
+    tabs = st.tabs(["Модель", "Спорные", "Отклонено", "Гипотезы", "Дополнительно"])
     with tabs[0]:
-        chosen = st.pills(
-            "Статус",
-            [
-                "confirmed",
-                "confirmed_early",
-                "preliminary",
-                "disputed",
-                "rejected",
-                "hypothesis",
-            ],
-            selection_mode="multi",
-            default=["confirmed", "confirmed_early", "preliminary", "disputed"],
-            format_func=STATUS_LABELS.get,
-            key=f"status-filter-{profession.id}",
-        )
-        trends = st.pills(
-            "Тренд",
-            list(TREND_LABELS),
-            selection_mode="multi",
-            format_func=TREND_LABELS.get,
-            key=f"trend-filter-{profession.id}",
-        )
+        with st.expander("Фильтры", icon=":material/filter_list:"):
+            chosen = st.pills(
+                "Статус",
+                [
+                    "confirmed",
+                    "confirmed_early",
+                    "preliminary",
+                    "disputed",
+                    "rejected",
+                    "hypothesis",
+                ],
+                selection_mode="multi",
+                default=["confirmed", "confirmed_early", "preliminary", "disputed"],
+                format_func=STATUS_LABELS.get,
+                key=f"status-filter-{profession.id}",
+            )
+            trends = st.pills(
+                "Тренд",
+                list(TREND_LABELS),
+                selection_mode="multi",
+                format_func=TREND_LABELS.get,
+                key=f"trend-filter-{profession.id}",
+            )
+        visible = False
         focus = st.query_params.get("task")
         for function in content["functions"]:
             members = [
@@ -252,6 +246,7 @@ async def screen_model(factory):
             ]
             if not members:
                 continue
+            visible = True
             code = f" · {function['code']}" if function.get("code") else ""
             st.markdown(f"#### {function['name']}{code}")
             st.caption(
@@ -261,18 +256,29 @@ async def screen_model(factory):
             for task in members:
                 with st.expander(task_label(task), expanded=task["id"] == focus):
                     task_detail(task, content)
+        if not visible:
+            st.info("Нет задач по выбранным фильтрам. Измените статус или тренд.")
     for tab, status in zip(tabs[1:4], ("disputed", "rejected", "hypothesis")):
         with tab:
             members = [task for task in tasks.values() if task["status"] == status]
-            if status == "disputed":
-                with st.expander("Почему 10 или 50 экспертов", icon=":material/help:"):
-                    needed_hint()
             if not members:
                 st.info("Таких задач нет.")
             for task in sorted(members, key=lambda task: -task["priority"]):
                 with st.expander(task_label(task)):
                     task_detail(task, content)
     with tabs[4]:
+        model_details(content)
+
+
+def model_details(content):
+    experts = content["experts"]
+    tasks = content["tasks"]
+    st.caption(
+        f"Гипотезы: {sum(t['status'] == 'hypothesis' for t in tasks.values())} · "
+        f"Надёжные эксперты: {experts['reliable']} · Исключено: {len(experts['excluded'])} · "
+        f"Работодатели за год: {content['passport']['employers_now']}"
+    )
+    with st.expander("Отброшено при извлечении"):
         st.caption(
             "Утверждения, которые не участвуют в расчётах: цитаты нет в источнике дословно, задача другой роли."
         )
@@ -294,7 +300,7 @@ async def screen_model(factory):
             )
         else:
             st.info("Отброшенных утверждений нет.")
-    with tabs[5]:
+    with st.expander("Исключённые эксперты"):
         st.write(
             f"Исключено {len(experts['excluded'])} из {experts['total']} экспертов. Голоса исключённых хранятся, "
             "но в расчёт не входят. Персональные данные не показываются."
@@ -319,38 +325,38 @@ async def screen_model(factory):
                     f"медиана {checks['median_seconds']} с на карточку; одинаковых ответов "
                     f"{percent(checks['same_answers']['share'])} из {checks['same_answers']['cards']}."
                 )
-    with tabs[6]:
+    with st.expander("Паспорт данных"):
         passport = content["passport"]
-        st.dataframe(
-            [
-                {
-                    "Тип источника": SOURCE_TYPE_LABELS.get(kind, kind),
-                    "Источников": item["count"],
-                    "Независимых": item["origins"],
-                    "Период": f"{item['from']} — {item['to']}",
-                }
-                for kind, item in passport["sources"].items()
-            ],
-            hide_index=True,
-            width="stretch",
-        )
+        if passport["sources"]:
+            st.dataframe(
+                [
+                    {
+                        "Тип источника": SOURCE_TYPE_LABELS.get(kind, kind),
+                        "Источников": item["count"],
+                        "Независимых": item["origins"],
+                        "Период": f"{item['from']} — {item['to']}",
+                    }
+                    for kind, item in passport["sources"].items()
+                ],
+                hide_index=True,
+                width="stretch",
+            )
         claims = passport["claims"]
         st.write(
             f"Утверждений {claims['total']}: прошли проверку цитаты {claims['verified']}, отброшено {claims['rejected']}, "
             f"привязано к пунктам модели {claims['linked']}. Окно рынка {passport['window'][0]} — {passport['window'][1]}."
         )
         segments = experts["segments"]
-        st.write(
-            "Сегменты надёжных экспертов: "
-            + "; ".join(
-                f"{key} — {value}"
-                for field in ("role_kind", "company_size")
-                for key, value in segments[field].items()
-            )
+        segment_summary = ", ".join(
+            f"{key} — {value}"
+            for field in ("role_kind", "company_size")
+            for key, value in segments[field].items()
         )
+        if segment_summary:
+            st.write("Сегменты надёжных экспертов: " + segment_summary)
         for item in passport["limitations"]:
             st.warning(item)
-    with tabs[7]:
+    with st.expander("Изменения"):
         diff = content.get("diff") or {}
         if not diff:
             st.info("Это первая версия модели.")
@@ -388,6 +394,7 @@ async def run_extraction(factory, profession, source_ids: list[str]):
 
 
 async def screen_sources(actor, factory):
+    st.header("Источники")
     profession = await choose_profession(factory)
     if profession is None:
         return
@@ -399,25 +406,23 @@ async def screen_sources(actor, factory):
         archive_enabled = False
     submitted_file = None
     demo_banner(profession.is_demo)
-    st.header("Источники")
-    st.caption(
-        "Каждое утверждение хранится с дословной цитатой. Профстандарт и вакансии разбираются правилами, свободный "
-        "текст — LLM-экстрактором (temperature 0, кэш по хэшу), и каждую цитату проверяет код."
-    )
     if extractor(factory) is None:
         st.info(
-            "LLM-экстрактор не настроен (.env): свободный текст без списков задач не будет разобран, правила работают."
+            "Разбор свободного текста недоступен. Используйте документы со списками задач."
         )
     tab_standard, tab_vacancies, tab_documents = st.tabs(
         ["Профстандарт", "Вакансии", "Документы и интервью"]
     )
-    with tab_standard, st.form("standard"):
-        st.caption(
-            "Файл ПС (DOCX, PDF, TXT) или вставленный текст трудовых функций: «Трудовые действия», "
-            "«Необходимые умения», «Необходимые знания». Пример формата — fixtures/activity_demo/standard_06_001.txt."
+    with tab_standard:
+        source_example(
+            "Скачать пример профстандарта", "fixtures/activity_demo/standard_06_001.txt", "text/plain"
         )
+    with tab_standard, st.form("standard"):
         upload = st.file_uploader("Файл профстандарта", type=["docx", "pdf", "txt"])
-        text = st.text_area("или текст", height=140)
+        text = st.text_area(
+            "Или вставьте текст трудовых функций", height=140,
+            placeholder="Трудовые действия, необходимые умения и знания",
+        )
         left, middle, right = st.columns(3)
         code = left.text_input("Код ПС", placeholder="06.001")
         year = middle.number_input("Год утверждения", 2000, 2100, 2022)
@@ -441,10 +446,12 @@ async def screen_sources(actor, factory):
             await run_extraction(factory, profession, [source_id])
             submitted_file = upload
             st.toast("Профстандарт разобран")
+    with tab_vacancies:
+        source_example("Скачать шаблон CSV", "templates/activity_vacancies.csv", "text/csv")
     with tab_vacancies, st.form("vacancies"):
         st.caption(
             "JSON или CSV: employer, title, published_at (ГГГГ-ММ-ДД), url, а также text или duties + requirements. "
-            "Шаблон — templates/activity_vacancies.csv. Доля считается по работодателям, а не по вакансиям."
+            "Доля рассчитывается по работодателям."
         )
         upload = st.file_uploader("Выгрузка вакансий", type=["json", "csv"])
         platform = st.text_input(
@@ -563,8 +570,8 @@ async def screen_sources(actor, factory):
                 .order_by(ActivitySource.type, ActivitySource.collected_at.desc())
             )
         ).all()
-    st.subheader(f"Загружено источников: {len(sources)}")
     if sources:
+        st.subheader(f"Загружено источников: {len(sources)}")
         st.dataframe(
             [
                 {
@@ -602,11 +609,11 @@ async def screen_sources(actor, factory):
 
 
 async def screen_experts(actor, factory, users):
+    st.header("Эксперты")
     profession = await choose_profession(factory)
     if profession is None:
         return
     demo_banner(profession.is_demo)
-    st.header("Эксперты")
     config = load_config()["experts"]
     async with factory() as db:
         experts = await store.expert_rows(db, profession.id)
@@ -626,24 +633,23 @@ async def screen_experts(actor, factory, users):
     first = sum(1 in (e.submitted_rounds or []) for e in experts)
     second = sum(2 in (e.submitted_rounds or []) for e in experts)
     content = version.content if version else None
-    kpis(
-        [
-            (len(experts), "приглашено"),
-            (first, "прошли раунд 1"),
-            (second, "прошли раунд 2"),
-            (content["experts"]["reliable"] if content else 0, "надёжных"),
-            (len(content["experts"]["excluded"]) if content else 0, "исключено"),
-            (f"{round_number}", "текущий раунд Дельфи"),
-        ]
-    )
-    left, right = st.columns([1.2, 1], gap="large")
-    with left:
-        st.subheader("Пригласить экспертов")
-        directory = await users.list_experts()
-        invited = {e.user_id for e in experts}
-        options = [user for user in directory if user.id not in invited]
+    if experts:
+        kpis(
+            [
+                (len(experts), "приглашено"),
+                (first if round_number == 1 else second, f"прошли раунд {round_number}"),
+                (content["experts"]["reliable"] if content else "—", "надёжных"),
+                (len(content["experts"]["excluded"]) if content else "—", "исключено"),
+            ]
+        )
+    else:
+        st.info("Пока никто не приглашён.")
+    directory = await users.list_experts()
+    invited = {e.user_id for e in experts}
+    options = [user for user in directory if user.id not in invited]
+    if options:
         chosen = st.multiselect(
-            "Эксперты из справочника",
+            "Пригласить экспертов",
             options,
             format_func=lambda user: user.display_name,
             placeholder="Выберите экспертов",
@@ -653,11 +659,35 @@ async def screen_experts(actor, factory, users):
                 await store.invite_expert(factory, actor, profession.id, user.id)
             st.toast(f"Приглашено: {len(chosen)}")
             st.rerun()
-        st.caption(
-            f"Эксперт увидит анкету в кабинете эксперта. Нужно не меньше {config['n_min']} надёжных голосов на задачу; "
-            "разные сегменты (размер компании, роль) снижают риск расслоения."
-        )
-        st.subheader("Метод Дельфи")
+    elif directory:
+        st.caption("Все эксперты из справочника уже приглашены.")
+    else:
+        st.caption("В справочнике пока нет экспертов.")
+    st.subheader(
+        f"Раунд {round_number}",
+        help=(
+            "**Метод Дельфи**\n\n"
+            "В первом раунде эксперты отвечают независимо. Во втором они видят "
+            "распределение голосов и анонимные комментарии, оценивают спорные задачи "
+            "и задачи, предложенные коллегами. Учитывается последний ответ каждого эксперта.\n\n"
+            f"Для оценки задачи нужно не менее {config['n_min']} надёжных голосов. "
+            "Приглашайте специалистов с разными ролями из компаний разного размера."
+        ),
+    )
+    if round_number == 1:
+        if version is None:
+            st.caption("Для второго раунда сначала соберите модель деятельности.")
+        if first < config["n_min"]:
+            st.caption(f"Для второго раунда нужно завершить минимум {config['n_min']} анкет. Готово: {first}.")
+        if st.button(
+            "Запустить раунд 2",
+            disabled=first < config["n_min"] or version is None,
+        ):
+            await store.build_version(factory, profession.id)
+            await store.start_round_two(factory, actor, profession.id)
+            st.rerun()
+    else:
+        st.caption(f"Завершили первый раунд: {first}.")
         share = changed_share(
             [
                 Vote(
@@ -669,40 +699,19 @@ async def screen_experts(actor, factory, users):
                 for v in votes
             ]
         )
-        if round_number == 1:
-            st.write("Идёт раунд 1: статусы и ответы коллег эксперты не видят.")
-            if st.button(
-                "Запустить раунд 2",
-                disabled=first < config["n_min"] or version is None,
-                help=f"Нужно не меньше {config['n_min']} завершённых анкет раунда 1",
-            ):
-                await store.build_version(factory, profession.id)
-                await store.start_round_two(factory, actor, profession.id)
-                st.rerun()
-            st.caption(
-                "Раунд 2 включает только спорные задачи и задачи, предложенные экспертами. Эксперты увидят "
-                "распределение ответов коллег и обезличенные комментарии."
-            )
-        else:
+        if share is not None:
+            stable = share < config["delphi_stable_share"]
             st.write(
-                "Идёт раунд 2. В расчёте берётся последний ответ каждого эксперта."
-            )
-            if share is not None:
-                stable = share < config["delphi_stable_share"]
-                st.write(
-                    f"Изменили ответ во втором раунде: {percent(share)} "
-                    + (
-                        "— мнения устойчивы, опрос можно останавливать."
-                        if stable
-                        else "— мнения ещё сдвигаются."
-                    )
+                f"Изменили ответ во втором раунде: {percent(share)} "
+                + (
+                    "— мнения устойчивы, опрос можно останавливать."
+                    if stable
+                    else "— мнения ещё сдвигаются."
                 )
-    with right, st.container(border=True):
-        st.markdown("**Почему 10 или 50 экспертов**")
-        needed_hint()
-    st.subheader("Контрольные карточки")
+            )
     if content:
         controls = [task for task in content["tasks"].values() if task["is_control"]]
+        st.subheader(f"Контрольные карточки ({len(controls)})")
         st.caption(
             "Около 10 % карточек анкеты. Эксперт не знает, какие из них контрольные. «Чужая» задача — правильный "
             "ответ «Нет»; дубль — ответ должен совпасть с ответом на оригинал."
@@ -734,6 +743,8 @@ async def screen_experts(actor, factory, users):
             if st.form_submit_button("Добавить карточку"):
                 await store.add_control(factory, actor, profession.id, text, duplicate)
                 st.rerun()
+        if not originals:
+            return
         st.subheader("Голоса по задачам")
 
         def still_needed(task: dict) -> str:
@@ -788,19 +799,28 @@ async def program_form(actor, factory, professions, program=None):
     }
     with st.form(f"program-{program.id if program else 'new'}"):
         name = st.text_input(
-            "Название программы", value=program.name if program else ""
+            "Название программы",
+            value=program.name if program else "",
+            placeholder="Например, «Программная инженерия»",
+            help="Укажите название образовательной программы из учебного плана.",
         )
         left, middle, right = st.columns(3)
         institution = left.text_input(
-            "Вуз", value=program.institution if program else ""
+            "Вуз",
+            value=program.institution if program else "",
+            placeholder="Название или аббревиатура",
+            help="Укажите вуз, в котором реализуется программа. Можно использовать сокращённое название.",
         )
         year = middle.text_input(
             "Учебный год",
             value=program.academic_year if program else "",
             placeholder="2026/2027",
+            help="Укажите учебный год, для которого составлен план, например 2026/2027.",
         )
         total = right.number_input(
-            "Объём программы, ЗЕТ", 1, 600, program.total_zet if program else 240
+            "Объём программы, ЗЕТ",
+            1, 600, program.total_zet if program else 240,
+            help="Введите сумму зачётных единиц за весь срок обучения по учебному плану.",
         )
         level = left.selectbox(
             "Уровень",
@@ -813,12 +833,19 @@ async def program_form(actor, factory, professions, program=None):
             index=["bachelor", "specialist", "master"].index(program.level)
             if program
             else 0,
+            help="Выберите уровень образования, который получит выпускник программы.",
         )
         targets = st.multiselect(
             "Кого готовит программа (целевые профессии)",
             list(names),
             default=list(current),
             format_func=names.get,
+            placeholder="Выберите одну или несколько профессий" if names else "Сначала добавьте профессию",
+            help=(
+                "Выберите профессии, к которым программа готовит выпускников. "
+                "Их задачи используются для оценки дисциплин. "
+                "Если профессии нет в списке, добавьте её в разделе «Профессии»."
+            ),
         )
         weights = {
             pid: st.slider(
@@ -828,6 +855,8 @@ async def program_form(actor, factory, professions, program=None):
                 float(current.get(pid, 1.0)),
                 0.05,
                 key=f"w-{pid}",
+                help="Чем выше вес, тем сильнее профессия влияет на рекомендации. "
+                "При сохранении веса пересчитываются в доли от общей суммы.",
             )
             for pid in targets
         }
@@ -1124,8 +1153,6 @@ async def screen_program(actor, factory, users):
                     f"{balance['disciplines_zet']:g} / {balance['program_zet']}",
                     "ЗЕТ дисциплин / программы",
                 ),
-                (f"−{balance['frees']:g}", "ЗЕТ освобождается"),
-                (f"+{balance['needs']:g}", "ЗЕТ нужно новым"),
                 (f"{balance['after']:g}", "ЗЕТ после всех рекомендаций"),
                 (
                     sum(1 for row in saved.values() if row.current and row.decision),
@@ -1133,18 +1160,24 @@ async def screen_program(actor, factory, users):
                 ),
             ]
         )
-        st.caption(
-            "Рекомендации считает код по правилам R1–R5 и R7 и порогам config/activity_model.yaml. Учитываются задачи "
-            "со статусами «Подтверждено» и «Предварительно». Обязательные по ФГОС дисциплины не трогаются. "
-            "Окончательно решает методист."
-        )
         recommendations = analysis["recommendations"]
-        rule_filter = st.pills(
-            "Правила",
-            list(RULE_LABELS),
-            selection_mode="multi",
-            format_func=lambda r: f"{r} · {RULE_LABELS[r]}",
-        )
+        if balance["frees"] or balance["needs"]:
+            st.caption(
+                f"Освобождается {balance['frees']:g} ЗЕТ · На новые дисциплины нужно {balance['needs']:g} ЗЕТ"
+            )
+        if not recommendations:
+            st.info("Рекомендаций по изменению программы пока нет.")
+        rule_filter = []
+        if recommendations:
+            with st.expander("Фильтры", icon=":material/filter_list:"):
+                rule_filter = st.pills(
+                    "Правила",
+                    list(RULE_LABELS),
+                    selection_mode="multi",
+                    format_func=lambda r: f"{r} · {RULE_LABELS[r]}",
+                    help="Учитываются подтверждённые и предварительные задачи. "
+                    "Обязательные по ФГОС дисциплины сохраняются. Решение принимает методист.",
+                )
         # Изменения программы — сверху по Σ приоритета; «сохранить как фундамент» (R5) — отдельным блоком ниже.
         changes = [
             rec
@@ -1156,6 +1189,8 @@ async def screen_program(actor, factory, users):
             for rec in recommendations
             if rec["rule"] == "R5" and (not rule_filter or "R5" in rule_filter)
         ]
+        if rule_filter and not changes and not keep:
+            st.info("По выбранным правилам рекомендаций нет. Измените фильтры.")
         top = (
             changes
             if rule_filter or st.session_state.get(f"all-{program.id}")
@@ -1243,13 +1278,13 @@ async def latest_models(factory) -> dict[str, dict]:
 
 
 async def screen_signal(factory):
+    st.header("Сигнал по профилю")
     profession = await choose_profession(factory)
     if profession is None:
         return
     demo_banner(profession.is_demo)
     models = await latest_models(factory)
     content = models.get(profession.id)
-    st.header("Сигнал по профилю")
     if content is None:
         st.info("Модель ещё не собрана.")
         return
@@ -1331,10 +1366,13 @@ async def screen_signal(factory):
 
 def knowledge_map(models: dict[str, dict]) -> None:
     """Матрица «профессии × области знаний» и сценарий методиста: где нужна моя область и какие задачи — идеи проектов."""
-    if not models:
-        st.info("Моделей деятельности пока нет.")
-        return
     areas = sorted({area for content in models.values() for area in content["areas"]})
+    if not areas:
+        st.info(
+            "Пока нет задач с областями знаний. В разделе «Управление программами» "
+            "добавьте источники и пересчитайте модель."
+        )
+        return
     rows = []
     for content in sorted(models.values(), key=lambda c: c["profession"]["name"]):
         row = {
@@ -1359,6 +1397,7 @@ def knowledge_map(models: dict[str, dict]) -> None:
     chosen = st.selectbox(
         "Моя область знаний",
         areas,
+        help="Вес области показывает долю приоритета связанных с ней задач среди всех подтверждённых и предварительных задач профессии.",
         index=areas.index("Теория графов") if "Теория графов" in areas else 0,
     )
     st.subheader(f"Где нужна «{chosen}»")
@@ -1392,21 +1431,14 @@ def knowledge_map(models: dict[str, dict]) -> None:
                     st.html(quotes_html(task["quotes"], 1))
     if not found:
         st.info("Подтверждённых задач с этой областью пока нет.")
-    st.caption(
-        "Система не придумывает проекты: это реальные задачи из моделей деятельности, с цитатами источников."
-    )
 
 
 async def screen_queue(actor, factory):
+    st.header("Очередь методиста")
     profession = await choose_profession(factory)
     if profession is None:
         return
     demo_banner(profession.is_demo)
-    st.header("Очередь методиста")
-    st.caption(
-        "Слияния формулировок, разметка функций и правки формулировок подтверждает человек. Всё пишется в журнал "
-        "и обратимо."
-    )
     async with factory() as db:
         version = await store.latest_version(db, profession.id)
         queue = await store.review_queue(
@@ -1568,10 +1600,11 @@ async def screen_export(actor, factory):
     if profession is not None and profession.id in models:
         content = models[profession.id]
         demo_banner(profession.is_demo)
-        st.subheader(f"Модель деятельности «{profession.name}»")
-        st.caption(
-            "Паспорт, функции и задачи со статусами, трендами, «почему здесь» и цитатами; отклонённое, гипотезы, "
-            "отброшенное, исключённые эксперты, карта областей знаний, изменения с прошлой версии."
+        st.subheader(
+            "Модель деятельности",
+            help="В отчёт входят задачи, статусы, тренды, обоснования и цитаты, гипотезы, "
+            "отклонённые задачи, отброшенные утверждения, исключённые эксперты, "
+            "паспорт данных, карта знаний и изменения с прошлой версии.",
         )
         document = model_document(content)
         columns = st.columns(3)
@@ -1696,18 +1729,20 @@ async def screen_export(actor, factory):
         )
 
 
-async def render_management(actor, factory, users):
+async def render_management(actor, factory, users, *, expanded=True):
     screen = st.session_state.get("head_screen", "professions")
-    for key, (label, icon) in SCREENS.items():
-        if st.sidebar.button(
-            label,
-            icon=icon,
-            key=f"nav-management-{key}",
-            width="stretch",
-            type="secondary" if key == screen else "tertiary",
-        ):
-            st.session_state["head_screen"] = key
-            st.rerun()
+    if expanded:
+        with st.sidebar.container(key="management-menu", gap=None):
+            for key, (label, icon) in SCREENS.items():
+                if st.button(
+                    label,
+                    icon=icon,
+                    key=f"nav-management-{key}",
+                    width="stretch",
+                    type="secondary" if key == screen else "tertiary",
+                ):
+                    st.session_state["head_screen"] = key
+                    st.rerun()
     if screen == "professions":
         await screen_professions(actor, factory)
     elif screen == "model":

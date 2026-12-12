@@ -19,7 +19,6 @@ from activity.experts import (
     VERDICT_LABELS,
 )
 from activity.report import DEMO_NOTE
-from activity.stats import experts_needed
 
 STATUS_ORDER = (
     "confirmed",
@@ -174,10 +173,6 @@ def experts_calc(task: dict) -> None:
             f"k = {experts['k']}, n = {experts['n']}, p̂ = {experts['p']:.2f}, ДИ {experts['ci'][0]:.3f}–{experts['ci'][1]:.3f}. "
             f"Подтверждено, если нижняя граница > {config['majority']}; отклонено, если верхняя < {config['majority']}."
         )
-    if experts["n_needed"] and task["status"] == "disputed":
-        st.write(
-            f"n_needed = ⌈z² · p̂(1 − p̂) / (p̂ − 0.5)²⌉ = {experts['n_needed']} (предел {config['n_max']})."
-        )
     if experts["excluded_votes"]:
         st.caption(
             f"Не учтены голоса исключённых экспертов: {experts['excluded_votes']}."
@@ -311,30 +306,3 @@ def task_detail(task: dict, content: dict) -> None:
         ):
             for comment in experts["comments"]:
                 st.write(f"«{comment}»")
-
-
-def needed_hint() -> None:
-    """Подсказка руководителю: почему 10 или 50 экспертов (по формуле n_needed)."""
-    config = load_config()["experts"]
-    rows = []
-    for share in (0.9, 0.8, 0.7, 0.65, 0.6, 0.55):
-        needed = experts_needed(share, config["z"], config["majority"])
-        verdict = (
-            f"хватает {config['n_min']}"
-            if needed <= config["n_min"]
-            else f"≈ {needed} {plural(needed, 'эксперт', 'эксперта', 'экспертов')}"
-            if needed <= config["n_max"]
-            else "спорно по существу — число экспертов не поможет"
-        )
-        rows.append(
-            {
-                "Согласие экспертов": percent(share),
-                "Нужно голосов": needed,
-                "Вывод": verdict,
-            }
-        )
-    st.dataframe(rows, hide_index=True, width="stretch")
-    st.caption(
-        "n_needed = ⌈z² · p̂(1 − p̂) / (p̂ − 0.5)²⌉. Если мнения делятся почти поровну, больше людей не поможет: "
-        "значит, формулировка двусмысленна или роль расслаивается. Недобросовестных отсеивают контрольные карточки."
-    )

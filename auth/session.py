@@ -155,7 +155,7 @@ class AuthService:
 
 
 async def require_role(
-    service: AuthService, roles: set[str], *, account=None
+    service: AuthService, roles: set[str], *, account=None, login_title=None
 ) -> CurrentUser:
     import streamlit as st
 
@@ -168,9 +168,17 @@ async def require_role(
     )
     user = await service.authenticate(token)
     if user is None:
+        if login_title:
+            st.title(login_title)
+        default_email = default_password = ""
+        settings = service.settings
+        if settings.app_env == "development" and settings.local_users_file:
+            default_email, default_password = "head@demo.local", "demo-head-2026"
+            if roles == {"expert"} and st.checkbox("Использовать демо-аккаунт эксперта"):
+                default_email, default_password = "expert@demo.local", "demo-expert-2026"
         with st.form("login"):
-            email = st.text_input("Логин")
-            password = st.text_input("Пароль", type="password")
+            email = st.text_input("Логин", value=default_email)
+            password = st.text_input("Пароль", value=default_password, type="password")
             submitted = st.form_submit_button("Войти")
         if submitted:
             try:
@@ -182,7 +190,7 @@ async def require_role(
         st.stop()
     with account if account is not None else st.sidebar:
         if account is not None:
-            st.text(user.email)
+            st.text((user.display_name or user.email) if user.role == "expert" else user.email)
         sign_out = st.button("Выйти", key="portal-logout", icon=":material/logout:")
     if sign_out:
         await service.logout(token, ip, agent)

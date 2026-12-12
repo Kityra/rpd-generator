@@ -20,10 +20,6 @@ async def program_state(factory, program) -> tuple[dict, dict]:
 
 async def my_disciplines(actor, factory) -> None:
     st.header("Мои дисциплины в программах")
-    st.caption(
-        "Здесь видно, какие проверенные задачи профессии "
-        "покрывает ваша дисциплина. По ним строится РПД."
-    )
     async with factory() as db:
         rows = await store.teacher_disciplines(db, actor.id)
     if not rows:
@@ -142,13 +138,6 @@ async def create_rpd(
 
 async def knowledge_screen(factory) -> None:
     st.header("Карта знаний")
-    st.caption(
-        "Выберите свою область знаний и посмотрите, в каких профессиях и реальных задачах она нужна. "
-        "Каждая задача — готовая идея для проекта, с источником."
-    )
-    st.caption(
-        "Вес области — доля приоритета связанных с ней задач среди всех подтверждённых и предварительных задач профессии."
-    )
     async with factory() as db:
         models = await store.latest_contents(db)
     knowledge_map(models)
