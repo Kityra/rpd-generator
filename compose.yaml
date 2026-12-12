@@ -1,12 +1,12 @@
 x-runtime: &runtime
   image: ${RPD_IMAGE:-rpd-generator:local}
   pull_policy: never
-  build: .
   env_file: ${RPD_ENV_FILE:-.env}
   environment:
     APP_ENV: production
-    PUBLIC_ORIGIN: ${RPD_PUBLIC_ORIGIN:-http://localhost:${RPD_WEB_PORT:-8080}}
-    APP_DATABASE_URL: postgresql://rpd:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/rpd
+    PUBLIC_ORIGIN: ${RPD_PUBLIC_ORIGIN:-http://localhost:8080}
+    APP_DATABASE_URL: postgresql://rpd@postgres:5432/rpd
+    PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     CHECKPOINT_URL: ""
   volumes:
     - course-data:/app/data
@@ -23,8 +23,6 @@ services:
       POSTGRES_DB: rpd
       POSTGRES_USER: rpd
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
-    ports:
-      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -44,13 +42,14 @@ services:
       disable: true
   app:
     <<: *runtime
+    build: .
     depends_on: &migrated
       postgres:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
     ports:
-      - "${RPD_WEB_PORT:-8080}:8501"
+      - "8080:8080"
     restart: unless-stopped
   worker:
     <<: *runtime

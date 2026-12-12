@@ -1,0 +1,33 @@
+# Optional single-node S3 archive for deployments without an external bucket.
+services:
+  s3:
+    image: chrislusf/seaweedfs:4.57
+    entrypoint: ["weed"]
+    command: ["mini", "-dir=/data", "-ip=s3", "-ip.bind=0.0.0.0", "-s3.port=8333", "-webdav=false", "-admin.ui=false"]
+    environment:
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:?Set S3_ACCESS_KEY in .env}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:?Set S3_SECRET_KEY in .env}
+      S3_BUCKET: ${S3_BUCKET_NAME:?Set S3_BUCKET_NAME in .env}
+    volumes:
+      - s3-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8333/healthz"]
+      interval: 5s
+      timeout: 3s
+      start_period: 15s
+      retries: 12
+    restart: unless-stopped
+  app:
+    environment:
+      S3_ENDPOINT_URL: http://s3:8333
+      S3_DOWNLOAD_VIA_APP: "true"
+      S3_BUCKET_NAME: ${S3_BUCKET_NAME}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      S3_REGION: ${S3_REGION:-us-east-1}
+    depends_on:
+      s3:
+        condition: service_healthy
+
+volumes:
+  s3-data:

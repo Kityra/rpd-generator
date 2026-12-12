@@ -5,14 +5,18 @@ from pydantic import Field
 
 from domain.schemas import Model, SourceRecord
 
-
 Weight = Annotated[float, Field(strict=True, ge=0, le=1)]
 SOURCE_GROUPS = {
     "expert": "interview",
     "Books": "books",
-    "HH": "business", "Priklad": "business", "RabotaRu": "business",
-    "Rostrud": "business", "EmployerCareer": "business",
-    "Crossref": "science", "arXiv": "science", "documentation": "science",
+    "HH": "business",
+    "Priklad": "business",
+    "RabotaRu": "business",
+    "Rostrud": "business",
+    "EmployerCareer": "business",
+    "Crossref": "science",
+    "arXiv": "science",
+    "documentation": "science",
     "RPD": "university",
 }
 
@@ -41,8 +45,13 @@ class SourceWeights(Model):
     def for_source(self, source: SourceRecord) -> float:
         return self.for_type(source.source_type, source.content)
 
-    def for_references(self, source_ids: Sequence[str], sources: Mapping[str, SourceRecord]) -> float:
-        return max((self.for_source(sources[key]) for key in source_ids if key in sources), default=1.0)
+    def for_references(
+        self, source_ids: Sequence[str], sources: Mapping[str, SourceRecord]
+    ) -> float:
+        return max(
+            (self.for_source(sources[key]) for key in source_ids if key in sources),
+            default=1.0,
+        )
 
 
 def course_source_weights(meta: dict) -> SourceWeights:

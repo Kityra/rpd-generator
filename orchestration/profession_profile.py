@@ -4,11 +4,16 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from domain.schemas import ExpertToolLink
 
-
-SourceKind = Literal["rag_chunk", "market_cluster", "expert_interview", "methodologist_input"]
-ExpertStatus = Literal["unreviewed", "confirmed_by_expert", "edited_by_expert", "rejected_by_expert"]
+SourceKind = Literal[
+    "rag_chunk", "market_cluster", "expert_interview", "methodologist_input"
+]
+ExpertStatus = Literal[
+    "unreviewed", "confirmed_by_expert", "edited_by_expert", "rejected_by_expert"
+]
 Verdict = Literal["supports", "weak", "unrelated"]
-Category = Literal["duty_area", "work_task", "work_artifact", "tool_stack", "domain_constraint"]
+Category = Literal[
+    "duty_area", "work_task", "work_artifact", "tool_stack", "domain_constraint"
+]
 
 
 class Contract(BaseModel):
@@ -78,6 +83,14 @@ class ExpertDecision(Contract):
         return self
 
 
-def pending_claim(claim_id: str, category: Category, statement: str, evidence: list[EvidenceRef]) -> CandidateClaim:
-    return CandidateClaim(claim_id=claim_id, category=category, statement=statement, evidence=evidence,
-                          verification_status="needs_review", verification_reason="Ожидает проверки.")
+def pending_claim(
+    claim_id: str, category: Category, statement: str, evidence: list[EvidenceRef]
+) -> CandidateClaim:
+    return CandidateClaim(
+        claim_id=claim_id,
+        category=category,
+        statement=statement,
+        evidence=evidence,
+        verification_status="needs_review",
+        verification_reason="Ожидает проверки.",
+    )

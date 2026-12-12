@@ -8,9 +8,9 @@
 
 Курсы, версии, интервью, сессии и контрольные точки LangGraph по умолчанию хранятся в PostgreSQL. Укажите `APP_DATABASE_URL` в формате `postgresql://пользователь:пароль@хост:5432/база`. Пустой `CHECKPOINT_URL` направляет LangGraph в ту же базу. Для PostgreSQL в Docker задайте в `.env` случайный `POSTGRES_PASSWORD` из шестнадцатеричных символов и подставьте его в `APP_DATABASE_URL` для запуска с хоста. Секрет можно сгенерировать командой `python -c "from secrets import token_hex; print(token_hex(32))"`.
 
-`docker compose up -d` запускает PostgreSQL, применяет миграции и запускает кабинеты, воркер и планировщик. Веб-приложение доступно по HTTP на порту `8080`. Контейнеры получают внутренний адрес базы автоматически. Том `postgres-data` содержит PostgreSQL. Том `course-data` хранит файлы приложения, в том числе прежние базы SQLite, если они были в этом томе.
+`docker compose up -d --build --wait` запускает PostgreSQL, применяет миграции и запускает кабинеты, воркер и планировщик. Веб-приложение доступно по HTTP на порту `8080`. Контейнеры подключаются к `postgres:5432` через psycopg с `PGPASSWORD`. Том `postgres-data` содержит PostgreSQL. Том `course-data` хранит файлы приложения, в том числе прежние базы SQLite. [Локальный S3 и развёртывание на ВМ](DEPLOY_YANDEX.md)
 
-Для локального Python запустите PostgreSQL отдельно (`docker compose up -d --wait postgres` или свой сервер с пустой базой). Из корня проекта примените миграции:
+Для локального Python можно открыть БД только на loopback командой `docker compose -f compose.yaml -f compose.host-db.yaml up -d --wait postgres`. В этом случае в локальном `.env` укажите `APP_DATABASE_URL=postgresql://rpd:<пароль>@127.0.0.1:5432/rpd` и подставьте пароль. Из корня проекта примените миграции.
 
 ```powershell
 .\.venv\Scripts\python.exe -m alembic upgrade head
@@ -24,7 +24,7 @@
 .\.venv\Scripts\python.exe -m workers.relevance_scheduler
 ```
 
-При запуске напрямую через Streamlit откройте [http://127.0.0.1:8501](http://127.0.0.1:8501).
+При запуске напрямую через Streamlit откройте [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
 ## Перенос существующих данных из SQLite
 
@@ -39,9 +39,9 @@
 ```powershell
 docker compose stop app worker scheduler
 docker compose up -d --wait postgres
-docker compose build migrate
+docker compose build app
 docker compose run --rm --no-deps migrate python -m scripts.migrate_sqlite_to_postgres
-docker compose up -d
+docker compose up -d --wait
 ```
 
 Команда снимает копии SQLite, применяет Alembic и переносит строки и историю LangGraph одной транзакцией. Если целевая база уже содержит данные приложения, команда прерывается. После переноса проверьте список курсов, версии и статусы в кабинете. Сохраните `SESSION_SIGNING_KEY`, чтобы существующие приглашения продолжили работать. Для последующих резервных копий PostgreSQL используйте `pg_dump` всей базы `rpd`.

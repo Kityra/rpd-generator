@@ -2,20 +2,51 @@ import json
 from datetime import date, datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationInfo, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 
 class Model(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
-SourceType = Literal["HH", "Priklad", "Crossref", "arXiv", "Books", "RPD", "Interview", "expert", "teacher",
-                     "documentation", "RabotaRu", "Literature", "Rostrud", "EmployerCareer", "ActivityModel"]
+SourceType = Literal[
+    "HH",
+    "Priklad",
+    "Crossref",
+    "arXiv",
+    "Books",
+    "RPD",
+    "Interview",
+    "expert",
+    "teacher",
+    "documentation",
+    "RabotaRu",
+    "Literature",
+    "Rostrud",
+    "EmployerCareer",
+    "ActivityModel",
+]
 SUBJECT_RATIONALE_SOURCE_TYPES = frozenset({"Books", "RPD", "Priklad", "HH"})
-INDEPENDENT_EXPERT_SOURCE_TYPES = frozenset({"HH", "Priklad", "Books", "Crossref", "arXiv", "documentation", "RabotaRu"})
+INDEPENDENT_EXPERT_SOURCE_TYPES = frozenset(
+    {"HH", "Priklad", "Books", "Crossref", "arXiv", "documentation", "RabotaRu"}
+)
 ChangeStatus = Literal["unchanged", "added", "modified", "fundamental_protected"]
 SERVER_ONLY = {"server_only": True}
-GapType = Literal["missing_tasks", "missing_stack", "missing_quality_criteria", "missing_artifacts", "conflicting_evidence"]
+GapType = Literal[
+    "missing_tasks",
+    "missing_stack",
+    "missing_quality_criteria",
+    "missing_artifacts",
+    "conflicting_evidence",
+]
 
 
 class SourceRecord(Model):
@@ -35,10 +66,24 @@ class SourceRecord(Model):
     @classmethod
     def validate_url(cls, value: str) -> str:
         from urllib.parse import urlsplit, urlunsplit
+
         parsed = urlsplit(value)
-        if parsed.scheme not in {"https", "http"} or not parsed.hostname or parsed.username or parsed.password:
+        if (
+            parsed.scheme not in {"https", "http"}
+            or not parsed.hostname
+            or parsed.username
+            or parsed.password
+        ):
             raise ValueError("Нужен абсолютный HTTP(S) URL без учётных данных.")
-        return urlunsplit((parsed.scheme.lower(), parsed.netloc.lower(), parsed.path or "/", parsed.query, ""))
+        return urlunsplit(
+            (
+                parsed.scheme.lower(),
+                parsed.netloc.lower(),
+                parsed.path or "/",
+                parsed.query,
+                "",
+            )
+        )
 
 
 class EvidenceResults(list[SourceRecord]):
@@ -62,7 +107,9 @@ class Grounded(Model):
         if missing:
             raise ValueError(f"Несуществующие источники: {sorted(missing)}")
         if any(sources[key].source_type == "Interview" for key in self.source_ids):
-            raise ValueError("Методика интервью не подтверждает факты профессиональной деятельности.")
+            raise ValueError(
+                "Методика интервью не подтверждает факты профессиональной деятельности."
+            )
         return self
 
 
@@ -76,22 +123,40 @@ class LearningReference(Grounded):
         source = info.context["sources"].get(self.source_id)
         if source is None or self.source_ids != [self.source_id]:
             raise ValueError("Некорректная ссылка на учебный материал.")
-        if source.source_type not in {"Books", "Crossref", "arXiv", "documentation", "Literature"}:
+        if source.source_type not in {
+            "Books",
+            "Crossref",
+            "arXiv",
+            "documentation",
+            "Literature",
+        }:
             raise ValueError("Нужна книга, статья или документация.")
-        if " ".join(self.locator.split()).casefold() not in " ".join(source.content.split()).casefold():
+        if (
+            " ".join(self.locator.split()).casefold()
+            not in " ".join(source.content.split()).casefold()
+        ):
             raise ValueError("Указанный фрагмент отсутствует в источнике.")
         if source.source_type in {"Books", "Literature"}:
             bibliography = self.bibliographic_excerpt
             if not bibliography or len(bibliography.strip()) < 10:
                 raise ValueError("Требуется точное библиографическое описание.")
-            if " ".join(bibliography.split()).casefold() not in " ".join(source.content.split()).casefold():
+            if (
+                " ".join(bibliography.split()).casefold()
+                not in " ".join(source.content.split()).casefold()
+            ):
                 raise ValueError("Библиографическое описание отсутствует в источнике.")
         return self
 
 
 class ActivityAspect(Grounded):
     id: str
-    aspect_type: Literal["technological", "process", "architectural", "communication", "quality_debugging"]
+    aspect_type: Literal[
+        "technological",
+        "process",
+        "architectural",
+        "communication",
+        "quality_debugging",
+    ]
     description: str
     task_ids: list[str]
 
@@ -120,8 +185,17 @@ class AppliedActivityModel(Grounded):
     @classmethod
     def collect_activity_sources(cls, data):
         if isinstance(data, dict) and data.get("source_ids") == []:
-            children = [*data.get("tasks", []), *data.get("processes", []), *data.get("aspects", [])]
-            references = [key for item in children if isinstance(item, dict) for key in item.get("source_ids", [])]
+            children = [
+                *data.get("tasks", []),
+                *data.get("processes", []),
+                *data.get("aspects", []),
+            ]
+            references = [
+                key
+                for item in children
+                if isinstance(item, dict)
+                for key in item.get("source_ids", [])
+            ]
             return {**data, "source_ids": list(dict.fromkeys(references))}
         return data
 
@@ -138,25 +212,40 @@ class AppliedActivityModel(Grounded):
     def require_complete(self) -> None:
         if len(self.tasks) < 5 or len(self.processes) < 3:
             raise ValueError("Модель деятельности неполна.")
-        if any(not task.stack or not task.artifacts or len(task.quality_criteria) < 2 for task in self.tasks):
-            raise ValueError("Недостаточно инструментов, артефактов или критериев качества.")
+        if any(
+            not task.stack or not task.artifacts or len(task.quality_criteria) < 2
+            for task in self.tasks
+        ):
+            raise ValueError(
+                "Недостаточно инструментов, артефактов или критериев качества."
+            )
 
 
 class ExpertClaimVerification(Grounded):
     source_ids: list[str]
     claim: str
-    verification_status: Literal["verified", "needs_clarification", "rejected_hallucination"]
+    verification_status: Literal[
+        "verified", "needs_clarification", "rejected_hallucination"
+    ]
     explanation: str
     clarification_question: str | None
 
     @model_validator(mode="after")
     def check_verification(self, info: ValidationInfo) -> "ExpertClaimVerification":
-        if self.verification_status == "needs_clarification" and not self.clarification_question:
+        if (
+            self.verification_status == "needs_clarification"
+            and not self.clarification_question
+        ):
             raise ValueError("Нужен уточняющий вопрос.")
         if self.verification_status in {"verified", "rejected_hallucination"}:
             records = [info.context["sources"][key] for key in self.source_ids]
-            if not any(source.source_type in INDEPENDENT_EXPERT_SOURCE_TYPES for source in records):
-                raise ValueError("Подтверждение или опровержение требует независимого источника.")
+            if not any(
+                source.source_type in INDEPENDENT_EXPERT_SOURCE_TYPES
+                for source in records
+            ):
+                raise ValueError(
+                    "Подтверждение или опровержение требует независимого источника."
+                )
         return self
 
 
@@ -165,7 +254,14 @@ class VerificationReport(Model):
 
 
 class ChangeJustification(Grounded):
-    reason_type: Literal["market_demand", "scientific_trend", "expert_practice", "fundamental_core", "teacher_review", "scheduled_relevance_update"]
+    reason_type: Literal[
+        "market_demand",
+        "scientific_trend",
+        "expert_practice",
+        "fundamental_core",
+        "teacher_review",
+        "scheduled_relevance_update",
+    ]
     evidence_summary: str = Field(min_length=1)
 
 
@@ -181,7 +277,9 @@ class ChangedBlock(Grounded):
 
     @model_validator(mode="after")
     def check_change(self, info: ValidationInfo) -> "ChangedBlock":
-        if not self.learning_references and not (info.context or {}).get("allow_incomplete_activity"):
+        if not self.learning_references and not (info.context or {}).get(
+            "allow_incomplete_activity"
+        ):
             raise ValueError("Требуется ссылка на учебный материал.")
         if self.is_fundamental and not self.locked:
             raise ValueError("Фундаментальное ядро должно быть защищено.")
@@ -200,6 +298,7 @@ class LearningAssignment(ChangedBlock):
 
 class TopicAssignments(Model):
     """Задания одной темы — отдельный вызов, если вся дисциплина не помещается в ответ."""
+
     assignments: list[LearningAssignment] = Field(max_length=2)
 
 
@@ -209,7 +308,9 @@ class Topic(ChangedBlock):
 
     @model_validator(mode="after")
     def check_activity_link(self, info: ValidationInfo) -> "Topic":
-        if not self.activity_task_ids and not (info.context or {}).get("allow_incomplete_activity"):
+        if not self.activity_task_ids and not (info.context or {}).get(
+            "allow_incomplete_activity"
+        ):
             raise ValueError("Привяжи тему к подтверждённой задаче деятельности.")
         return self
 
@@ -227,22 +328,34 @@ class SubjectRationale(Grounded):
     def check_database_evidence(self, info: ValidationInfo) -> "SubjectRationale":
         keys = {item.source_id for item in self.evidence}
         excerpts = {(item.source_id, item.excerpt) for item in self.evidence}
-        if keys != set(self.source_ids) or len(keys) != len(self.source_ids) or len(excerpts) != len(self.evidence):
+        if (
+            keys != set(self.source_ids)
+            or len(keys) != len(self.source_ids)
+            or len(excerpts) != len(self.evidence)
+        ):
             raise ValueError("Привяжите цитаты к каждому источнику и не повторяйте их.")
         registry = (info.context or {}).get("sources", {})
         if not self.explanation.strip():
             raise ValueError("Объясните роль дисциплины в курсе.")
         for item in self.evidence:
             source = registry.get(item.source_id)
-            if source is None or source.source_type not in SUBJECT_RATIONALE_SOURCE_TYPES:
-                raise ValueError("Для обоснования нужны записи из индексов Books, RPD, Priklad или HH.")
+            if (
+                source is None
+                or source.source_type not in SUBJECT_RATIONALE_SOURCE_TYPES
+            ):
+                raise ValueError(
+                    "Для обоснования нужны записи из индексов Books, RPD, Priklad или HH."
+                )
             excerpt = " ".join(item.excerpt.split())
             if len(excerpt) < 15 or excerpt not in " ".join(source.content.split()):
                 raise ValueError("Цитата отсутствует в источнике или слишком коротка.")
         if subject := (info.context or {}).get("rationale_subject"):
             # Вторая проверка: цитата должна подтверждать объяснение и относиться к дисциплине.
             from orchestration.semantic_check import rationale_problem
-            if problem := rationale_problem(subject, self.explanation, [item.excerpt for item in self.evidence]):
+
+            if problem := rationale_problem(
+                subject, self.explanation, [item.excerpt for item in self.evidence]
+            ):
                 raise ValueError(f"Обоснование не подтверждено: {problem}.")
         return self
 
@@ -262,20 +375,33 @@ class CourseSubject(ChangedBlock):
     topics: list[Topic] = Field(min_length=1)
     inclusion_rationale: SubjectRationale | None = None
     # Происхождение заполняет сервер; в схему ответа модели эти поля не передаются.
-    generated_by: Literal["model", "outline"] | None = Field(default=None, json_schema_extra=SERVER_ONLY)
+    generated_by: Literal["model", "outline"] | None = Field(
+        default=None, json_schema_extra=SERVER_ONLY
+    )
     generation_note: str | None = Field(default=None, json_schema_extra=SERVER_ONLY)
     # Старые версии содержат ранги, которые использовались при расчёте часов.
     importance: Literal["core", "major", "standard", "minor"] | None = Field(
-        default=None, exclude=True, json_schema_extra=SERVER_ONLY)
-    importance_reason: str | None = Field(default=None, exclude=True, json_schema_extra=SERVER_ONLY)
+        default=None, exclude=True, json_schema_extra=SERVER_ONLY
+    )
+    importance_reason: str | None = Field(
+        default=None, exclude=True, json_schema_extra=SERVER_ONLY
+    )
     # Итог проверки обоснования: status supports / weak / unrelated / missing, reason, judge.
     rationale_check: dict | None = Field(default=None, json_schema_extra=SERVER_ONLY)
     needs_review: bool = Field(default=False, json_schema_extra=SERVER_ONLY)
-    boundary_warnings: list[BoundaryWarning] = Field(default_factory=list, json_schema_extra=SERVER_ONLY)
+    boundary_warnings: list[BoundaryWarning] = Field(
+        default_factory=list, json_schema_extra=SERVER_ONLY
+    )
 
 
 class MarketMetric(Grounded):
-    name: Literal["active_vacancies", "demand_change", "junior_share", "middle_share", "median_salary"]
+    name: Literal[
+        "active_vacancies",
+        "demand_change",
+        "junior_share",
+        "middle_share",
+        "median_salary",
+    ]
     value: float
     unit: str
     as_of: datetime
@@ -287,12 +413,15 @@ class MarketMetric(Grounded):
         measured = (info.context or {}).get("market_measurements", {})
         expected = measured.get(self.name)
         if expected is None or self.model_dump(mode="json") != expected:
-            raise ValueError("Рыночная метрика должна совпадать с измерением API/выборки.")
+            raise ValueError(
+                "Рыночная метрика должна совпадать с измерением API/выборки."
+            )
         return self
 
 
 class MarketSkill(Model):
     """Навык или требование рынка из загруженных данных."""
+
     name: str = Field(min_length=1, max_length=200)
     aliases: list[str] = Field(default_factory=list)
     weight: float | None = Field(default=None, ge=0)
@@ -309,6 +438,7 @@ class MarketVacancy(Model):
 
 class MarketDataset(Model):
     """Входные рыночные данные курса: список навыков с весами и/или выборка вакансий. Коды стандартов не используются."""
+
     source: str = Field(min_length=1, max_length=300)
     region: str | None = None
     period: str | None = None
@@ -351,6 +481,7 @@ class ExpertToolLink(Model):
 
 class MarketAnalysis(Model):
     """Результат расчёта кодом: покрытие навыков рынка курсом. Модель в расчёте не участвует."""
+
     status: Literal["ok", "no_data"]
     source: str | None = None
     sample_size: int | None = None
@@ -376,8 +507,11 @@ class BusinessCourseAudit(Grounded):
 class CourseLifespanAssessment(Grounded):
     estimated_lifespan_years: float = Field(ge=0, le=15, strict=True)
     is_short_lived: bool = Field(strict=True)
-    hr_digest_points: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=240)]] = Field(
-        min_length=3, max_length=5)
+    hr_digest_points: list[
+        Annotated[
+            str, StringConstraints(strip_whitespace=True, min_length=1, max_length=240)
+        ]
+    ] = Field(min_length=3, max_length=5)
     review_by: date | None = None
     calculated_on: date | None = None
     calculation_method: Literal["support_end", "market_shift", "combined"] | None = None
@@ -385,17 +519,33 @@ class CourseLifespanAssessment(Grounded):
     @model_validator(mode="after")
     def check_lifespan(self) -> "CourseLifespanAssessment":
         if self.is_short_lived != (0 <= self.estimated_lifespan_years <= 5):
-            raise ValueError("is_short_lived должен соответствовать горизонту от 0 до 5 лет включительно.")
-        prohibited = ("нецелесообразно", "не рекомендуется запускать", "устареет и не окупится")
-        if any(phrase in " ".join(point.casefold().split()) for point in self.hr_digest_points for phrase in prohibited):
-            raise ValueError("Сформулируйте тезисы нейтрально, без рекомендаций и оценок окупаемости.")
+            raise ValueError(
+                "is_short_lived должен соответствовать горизонту от 0 до 5 лет включительно."
+            )
+        prohibited = (
+            "нецелесообразно",
+            "не рекомендуется запускать",
+            "устареет и не окупится",
+        )
+        if any(
+            phrase in " ".join(point.casefold().split())
+            for point in self.hr_digest_points
+            for phrase in prohibited
+        ):
+            raise ValueError(
+                "Сформулируйте тезисы нейтрально, без рекомендаций и оценок окупаемости."
+            )
         return self
 
 
 def all_blocks(subjects: list[CourseSubject]) -> dict[str, ChangedBlock]:
     blocks: dict[str, ChangedBlock] = {}
     for subject in subjects:
-        for block in [subject, *subject.topics, *(item for topic in subject.topics for item in topic.assignments)]:
+        for block in [
+            subject,
+            *subject.topics,
+            *(item for topic in subject.topics for item in topic.assignments),
+        ]:
             if block.id in blocks:
                 raise ValueError("Повторяется ID блока курса.")
             blocks[block.id] = block
@@ -403,7 +553,13 @@ def all_blocks(subjects: list[CourseSubject]) -> dict[str, ChangedBlock]:
 
 
 def block_value(block: ChangedBlock) -> str:
-    fields = {"title", "instructions", "expected_artifacts", "quality_criteria", "activity_task_ids"}
+    fields = {
+        "title",
+        "instructions",
+        "expected_artifacts",
+        "quality_criteria",
+        "activity_task_ids",
+    }
     value = block.model_dump(mode="json", include=fields)
     if set(value) == {"title"}:
         return block.title
@@ -429,25 +585,57 @@ class CourseProgramModel(Grounded):
                     not new.is_fundamental or not new.locked or new.title != old.title
                 ):
                     raise ValueError(f"Изменено фундаментальное ядро {key}.")
-                if new is not None and block_value(old) != block_value(new):
-                    if new.change_status != "modified" or new.previous_value != block_value(old):
-                        raise ValueError("Изменение блока должно содержать точный previous_value.")
+                if (
+                    new is not None
+                    and block_value(old) != block_value(new)
+                    and (
+                        new.change_status != "modified"
+                        or new.previous_value != block_value(old)
+                    )
+                ):
+                    raise ValueError(
+                        "Изменение блока должно содержать точный previous_value."
+                    )
             old_ids = set(all_blocks(baseline.subjects))
-            if any(block.change_status != "added" for key, block in current.items() if key not in old_ids):
+            if any(
+                block.change_status != "added"
+                for key, block in current.items()
+                if key not in old_ids
+            ):
                 raise ValueError("Новые блоки должны иметь change_status=added.")
         for name in context.get("manual_subjects", []):
-            matching = [subject for subject in self.subjects if subject.title.casefold() == name.casefold()]
-            if len(matching) != 1 or not matching[0].locked or matching[0].origin != "manual":
+            matching = [
+                subject
+                for subject in self.subjects
+                if subject.title.casefold() == name.casefold()
+            ]
+            if (
+                len(matching) != 1
+                or not matching[0].locked
+                or matching[0].origin != "manual"
+            ):
                 raise ValueError(f"Не сохранён ручной предмет {name}.")
         for name in context.get("fundamental_subjects", []):
-            matching = [subject for subject in self.subjects if subject.title.casefold() == name.casefold()]
-            if len(matching) != 1 or not matching[0].is_fundamental or not matching[0].locked:
+            matching = [
+                subject
+                for subject in self.subjects
+                if subject.title.casefold() == name.casefold()
+            ]
+            if (
+                len(matching) != 1
+                or not matching[0].is_fundamental
+                or not matching[0].locked
+            ):
                 raise ValueError(f"Не сохранён фундаментальный предмет {name}.")
         required_names = context.get("required_subject_names")
         if required_names is not None:
-            actual = [" ".join(subject.title.casefold().split()) for subject in self.subjects]
+            actual = [
+                " ".join(subject.title.casefold().split()) for subject in self.subjects
+            ]
             if len(actual) != len(required_names) or set(actual) != required_names:
-                raise ValueError("Состав дисциплин должен точно совпасть с batch_subjects.")
+                raise ValueError(
+                    "Состав дисциплин должен точно совпасть с batch_subjects."
+                )
         activity = context.get("activity")
         allow_incomplete = context.get("allow_incomplete_activity")
         if activity or (allow_incomplete and "activity" not in context):
@@ -457,7 +645,9 @@ class CourseProgramModel(Grounded):
             for subject in self.subjects:
                 for topic in subject.topics:
                     if not set(topic.activity_task_ids) <= task_ids:
-                        raise ValueError("Тема ссылается на неизвестную задачу деятельности.")
+                        raise ValueError(
+                            "Тема ссылается на неизвестную задачу деятельности."
+                        )
         return self
 
 
@@ -483,7 +673,10 @@ class InterviewTurn(Model):
     def require_expert_question(cls, value: str) -> str:
         if not value.rstrip().endswith("?"):
             raise ValueError("Ответ должен завершаться конкретным вопросом эксперту.")
-        if any(marker in value.casefold() for marker in ("gap_report", "source_ids", "json", "схеме ниже")):
+        if any(
+            marker in value.casefold()
+            for marker in ("gap_report", "source_ids", "json", "схеме ниже")
+        ):
             raise ValueError("Вместо вопроса возвращена инструкция по генерации.")
         return value
 
@@ -496,8 +689,12 @@ class SubjectSuggestion(Grounded):
     is_fundamental: bool
     conflict_with: str | None
     # Прежние ответы модели могут содержать ранги.
-    importance: Importance = Field(default="standard", exclude=True, json_schema_extra=SERVER_ONLY)
-    importance_reason: str | None = Field(default=None, exclude=True, json_schema_extra=SERVER_ONLY)
+    importance: Importance = Field(
+        default="standard", exclude=True, json_schema_extra=SERVER_ONLY
+    )
+    importance_reason: str | None = Field(
+        default=None, exclude=True, json_schema_extra=SERVER_ONLY
+    )
 
 
 class SubjectPlan(Model):

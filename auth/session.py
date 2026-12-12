@@ -2,7 +2,7 @@ import asyncio
 import hashlib
 import hmac
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from itsdangerous import BadSignature, URLSafeTimedSerializer
@@ -19,23 +19,46 @@ from storage.models import AuthEvent, LoginAttempt, SessionRow
 
 
 def aware(value: datetime) -> datetime:
-    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
 
 
 class AuthService:
-    def __init__(self, settings: Settings, users: UserRepository, verifier: PasswordVerifier,
-                 factory: async_sessionmaker[AsyncSession]) -> None:
-        self.settings, self.users, self.verifier, self.factory = settings, users, verifier, factory
-        self.signer = URLSafeTimedSerializer(settings.session_signing_key.get_secret_value(), salt="rpd-session-v1")
+    def __init__(
+        self,
+        settings: Settings,
+        users: UserRepository,
+        verifier: PasswordVerifier,
+        factory: async_sessionmaker[AsyncSession],
+    ) -> None:
+        self.settings, self.users, self.verifier, self.factory = (
+            settings,
+            users,
+            verifier,
+            factory,
+        )
+        self.signer = URLSafeTimedSerializer(
+            settings.session_signing_key.get_secret_value(), salt="rpd-session-v1"
+        )
 
     async def login(self, email: str, password: str, ip: str, user_agent: str) -> str:
-        if not email.strip() or len(email) > 320 or not password or len(password) > 1024:
+        if (
+            not email.strip()
+            or len(email) > 320
+            or not password
+            or len(password) > 1024
+        ):
             raise PermissionError("Некорректные учётные данные.")
         email = email.strip().lower()
-        lookup = select(LoginAttempt).where(LoginAttempt.email == email, LoginAttempt.ip == ip)
+        lookup = select(LoginAttempt).where(
+            LoginAttempt.email == email, LoginAttempt.ip == ip
+        )
         async with self.factory() as db:
-            locked_until = await db.scalar(lookup.with_only_columns(LoginAttempt.locked_until))
-        already_blocked = locked_until is not None and aware(locked_until) > datetime.now(timezone.utc)
+            locked_until = await db.scalar(
+                lookup.with_only_columns(LoginAttempt.locked_until)
+            )
+        already_blocked = locked_until is not None and aware(
+            locked_until
+        ) > datetime.now(UTC)
         user = None
         valid = False
         # A cloud directory lookup and password hashing must finish before acquiring a database write lock.
@@ -44,13 +67,19 @@ class AuthService:
             if user:
                 stored = await self.users.password_hash(user.id)
                 valid = await asyncio.to_thread(self.verifier.verify, password, stored)
-        at = datetime.now(timezone.utc)
+        at = datetime.now(UTC)
         token = None
         async with write_transaction(self.factory) as db:
             insert = sqlite_insert if db.bind.dialect.name == "sqlite" else pg_insert
-            await db.execute(insert(LoginAttempt).values(email=email, ip=ip, attempts=0).on_conflict_do_nothing())
+            await db.execute(
+                insert(LoginAttempt)
+                .values(email=email, ip=ip, attempts=0)
+                .on_conflict_do_nothing()
+            )
             attempt = await db.scalar(lookup.with_for_update())
-            blocked = already_blocked or (attempt.locked_until is not None and aware(attempt.locked_until) > at)
+            blocked = already_blocked or (
+                attempt.locked_until is not None and aware(attempt.locked_until) > at
+            )
             if blocked:
                 user = None
                 event = "login_blocked"
@@ -58,18 +87,34 @@ class AuthService:
                 if attempt.locked_until is not None:
                     attempt.attempts = 0
                 attempt.attempts += 1
-                attempt.locked_until = at + timedelta(minutes=15) if attempt.attempts >= 5 else None
+                attempt.locked_until = (
+                    at + timedelta(minutes=15) if attempt.attempts >= 5 else None
+                )
                 event = "login_failed"
             else:
                 attempt.attempts, attempt.locked_until = 0, None
                 secret = secrets.token_urlsafe(32)
                 session_id = str(uuid4())
-                db.add(SessionRow(id=session_id, user_id=user.id,
-                                  session_token_hash=hashlib.sha256(secret.encode()).hexdigest(),
-                                  expires_at=at + timedelta(hours=12), ip=ip, user_agent=user_agent[:1000]))
+                db.add(
+                    SessionRow(
+                        id=session_id,
+                        user_id=user.id,
+                        session_token_hash=hashlib.sha256(secret.encode()).hexdigest(),
+                        expires_at=at + timedelta(hours=12),
+                        ip=ip,
+                        user_agent=user_agent[:1000],
+                    )
+                )
                 token = self.signer.dumps({"id": session_id, "secret": secret})
                 event = "login_success"
-            db.add(AuthEvent(user_id=user.id if user else None, event=event, ip=ip, user_agent=user_agent[:1000]))
+            db.add(
+                AuthEvent(
+                    user_id=user.id if user else None,
+                    event=event,
+                    ip=ip,
+                    user_agent=user_agent[:1000],
+                )
+            )
         if token is None:
             raise PermissionError("Вход отклонён или временно заблокирован.")
         return token
@@ -79,7 +124,11 @@ class AuthService:
             payload = self.signer.loads(token, max_age=43200)
             async with self.factory() as db:
                 row = await db.get(SessionRow, payload["id"])
-                if row is None or row.revoked_at or aware(row.expires_at) <= datetime.now(timezone.utc):
+                if (
+                    row is None
+                    or row.revoked_at
+                    or aware(row.expires_at) <= datetime.now(UTC)
+                ):
                     return None
                 digest = hashlib.sha256(payload["secret"].encode()).hexdigest()
                 if not hmac.compare_digest(row.session_token_hash, digest):
@@ -94,18 +143,29 @@ class AuthService:
         payload = self.signer.loads(token, max_age=43200)
         async with write_transaction(self.factory) as db:
             row = await db.get(SessionRow, payload["id"])
-            row.revoked_at = datetime.now(timezone.utc)
-            db.add(AuthEvent(user_id=row.user_id, event="logout", ip=ip, user_agent=user_agent[:1000]))
+            row.revoked_at = datetime.now(UTC)
+            db.add(
+                AuthEvent(
+                    user_id=row.user_id,
+                    event="logout",
+                    ip=ip,
+                    user_agent=user_agent[:1000],
+                )
+            )
 
 
-async def require_role(service: AuthService, roles: set[str], *, account=None) -> CurrentUser:
+async def require_role(
+    service: AuthService, roles: set[str], *, account=None
+) -> CurrentUser:
     import streamlit as st
 
     ip = st.context.ip_address
     ip = ip if isinstance(ip, str) and ip else "unknown"
     agent = st.context.headers.get("User-Agent", "")
     agent = agent if isinstance(agent, str) else ""
-    token = st.session_state.get("session_token") or st.context.cookies.get("rpd_session", "")
+    token = st.session_state.get("session_token") or st.context.cookies.get(
+        "rpd_session", ""
+    )
     user = await service.authenticate(token)
     if user is None:
         with st.form("login"):

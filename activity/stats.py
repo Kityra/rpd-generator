@@ -23,7 +23,7 @@ def experts_needed(p: float, z: float = 1.96, majority: float = 0.5) -> int | No
 
 
 def round_half_up(value: float) -> int:
-    return int(math.floor(value + 0.5))
+    return math.floor(value + 0.5)
 
 
 def median(values: list[float]) -> float | None:
@@ -31,10 +31,16 @@ def median(values: list[float]) -> float | None:
     if not ordered:
         return None
     middle = len(ordered) // 2
-    return float(ordered[middle]) if len(ordered) % 2 else (ordered[middle - 1] + ordered[middle]) / 2
+    return (
+        float(ordered[middle])
+        if len(ordered) % 2
+        else (ordered[middle - 1] + ordered[middle]) / 2
+    )
 
 
-def overlap(left: tuple[float, float] | None, right: tuple[float, float] | None) -> bool:
+def overlap(
+    left: tuple[float, float] | None, right: tuple[float, float] | None
+) -> bool:
     """Пересекаются ли интервалы. Если одного нет, различие значимым не считается."""
     if left is None or right is None:
         return True

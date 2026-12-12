@@ -1,9 +1,8 @@
 """Журнал вызовов модели."""
 
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
-
 
 revision = "0003_model_calls"
 down_revision = "0002_evidence_snapshots"
@@ -30,7 +29,9 @@ def upgrade() -> None:
         sa.Column("attempts", sa.Integer(), nullable=False),
         sa.Column("outcome", sa.String(30), nullable=False),
         sa.Column("error", sa.Text(), nullable=True),
-        sa.Column("parameters", sa.JSON().with_variant(JSONB(), "postgresql"), nullable=True),
+        sa.Column(
+            "parameters", sa.JSON().with_variant(JSONB(), "postgresql"), nullable=True
+        ),
     )
     op.create_index("ix_model_calls_course_id", "model_calls", ["course_id"])
     op.create_index("ix_model_calls_outcome", "model_calls", ["outcome"])

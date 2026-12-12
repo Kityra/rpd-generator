@@ -1,4 +1,4 @@
 """Постоянное хранение состояния приложения."""
 
 # Таблицы модели деятельности и программы (миграция 0004) регистрируются в Base.metadata при импорте пакета.
-from storage import activity_models  # noqa: E402,F401
+from storage import activity_models  # noqa: F401

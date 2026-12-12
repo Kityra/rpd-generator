@@ -1,17 +1,23 @@
 """Постановка утверждённых курсов в очередь повторного аудита."""
+
 import argparse
 import asyncio
-from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from auth.settings import Settings
-from storage.database import DatabaseSetupError, ensure_schema, make_engine, run_async
+from storage.database import (
+    DatabaseSetupError,
+    ensure_schema,
+    make_engine,
+    run_async,
+    session_factory,
+)
 from storage.portal import schedule_due
 
 
 async def run(once):
     engine = make_engine(Settings().app_database_url)
     try:
-        factory = async_sessionmaker(engine, expire_on_commit=False)
+        factory = session_factory(engine)
         while True:
             count = await schedule_due(factory)
             if once:

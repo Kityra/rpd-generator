@@ -13,7 +13,6 @@ from zipfile import BadZipFile, ZipFile
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
-
 MAX_BYTES = 20 * 1024 * 1024
 MAX_PAGES = 300
 ATTACHMENT_MAX_MB = 10
@@ -36,13 +35,20 @@ def read_document(name: str, data: bytes) -> str:
             body = root.find(f"{WORD}body")
             for node in body if body is not None else []:
                 if node.tag == f"{WORD}p":
-                    lines.append("".join(text.text or "" for text in node.iter(f"{WORD}t")))
+                    lines.append(
+                        "".join(text.text or "" for text in node.iter(f"{WORD}t"))
+                    )
                 elif node.tag == f"{WORD}tbl":
                     for row in node.iter(f"{WORD}tr"):
                         for cell in row.iter(f"{WORD}tc"):
                             # Каждый абзац ячейки — отдельная строка: так разбор ПС видит пункты списков.
                             for paragraph in cell.iter(f"{WORD}p"):
-                                lines.append("".join(text.text or "" for text in paragraph.iter(f"{WORD}t")))
+                                lines.append(
+                                    "".join(
+                                        text.text or ""
+                                        for text in paragraph.iter(f"{WORD}t")
+                                    )
+                                )
             return "\n".join(lines)
         if suffix == "pdf":
             reader = PdfReader(BytesIO(data))
@@ -52,7 +58,9 @@ def read_document(name: str, data: bytes) -> str:
                 raise ValueError(f"в PDF больше {MAX_PAGES} страниц")
             return "\n".join(page.extract_text() or "" for page in reader.pages)
     except (BadZipFile, KeyError, ElementTree.ParseError, UnicodeDecodeError) as error:
-        raise ValueError(f"{name}: не удалось прочитать файл ({type(error).__name__}).") from error
+        raise ValueError(
+            f"{name}: не удалось прочитать файл ({type(error).__name__})."
+        ) from error
     raise ValueError(f"{name}: поддерживаются TXT, DOCX и PDF.")
 
 
@@ -61,7 +69,9 @@ def read_attachment(name: str, data: bytes) -> dict[str, str]:
     name = Path(name.replace("\\", "/")).name
     suffix = Path(name).suffix.lower()
     if not data or len(data) > ATTACHMENT_MAX_MB * 1024**2:
-        raise ValueError(f"{name}: допустим непустой файл размером до {ATTACHMENT_MAX_MB} МБ.")
+        raise ValueError(
+            f"{name}: допустим непустой файл размером до {ATTACHMENT_MAX_MB} МБ."
+        )
     try:
         if suffix == ".txt":
             text = data.decode("utf-8-sig")
@@ -84,9 +94,19 @@ def read_attachment(name: str, data: bytes) -> dict[str, str]:
             text = "\n".join(chunks)
         else:
             raise ValueError("доступные форматы — TXT, DOCX и PDF")
-    except (BadZipFile, KeyError, ElementTree.ParseError, PdfReadError, ValueError, OSError) as error:
+    except (
+        BadZipFile,
+        KeyError,
+        ElementTree.ParseError,
+        PdfReadError,
+        ValueError,
+        OSError,
+    ) as error:
         raise ValueError(f"{name}: не удалось прочитать файл. {error}") from error
-    return {"name": name[:180], "text": text.replace("\x00", "").strip()[:ATTACHMENT_MAX_CHARS]}
+    return {
+        "name": name[:180],
+        "text": text.replace("\x00", "").strip()[:ATTACHMENT_MAX_CHARS],
+    }
 
 
 @dataclass(frozen=True)
@@ -99,13 +119,16 @@ class VacancyRow:
     region: str = ""
 
 
-_FIELDS = {"employer": ("employer", "company", "работодатель", "компания"),
-           "title": ("title", "name", "вакансия", "название"),
-           "text": ("text", "description", "описание", "текст"),
-           "duties": ("duties", "responsibilities", "обязанности"),
-           "requirements": ("requirements", "требования"),
-           "published_at": ("published_at", "date", "published", "дата", "дата публикации"),
-           "url": ("url", "link", "ссылка"), "region": ("region", "area", "регион", "город")}
+_FIELDS = {
+    "employer": ("employer", "company", "работодатель", "компания"),
+    "title": ("title", "name", "вакансия", "название"),
+    "text": ("text", "description", "описание", "текст"),
+    "duties": ("duties", "responsibilities", "обязанности"),
+    "requirements": ("requirements", "требования"),
+    "published_at": ("published_at", "date", "published", "дата", "дата публикации"),
+    "url": ("url", "link", "ссылка"),
+    "region": ("region", "area", "регион", "город"),
+}
 
 
 def _date(value) -> date | None:
@@ -117,12 +140,21 @@ def _date(value) -> date | None:
             return datetime.strptime(text, pattern).date()
         except ValueError:
             continue
-    raise ValueError(f"Дата «{value}» не распознана: используйте ГГГГ-ММ-ДД или ДД.ММ.ГГГГ.")
+    raise ValueError(
+        f"Дата «{value}» не распознана: используйте ГГГГ-ММ-ДД или ДД.ММ.ГГГГ."
+    )
 
 
 def _pick(row: dict, field: str):
     lowered = {str(key).strip().casefold(): value for key, value in row.items()}
-    return next((lowered[name] for name in _FIELDS[field] if lowered.get(name) not in (None, "")), None)
+    return next(
+        (
+            lowered[name]
+            for name in _FIELDS[field]
+            if lowered.get(name) not in (None, "")
+        ),
+        None,
+    )
 
 
 def _as_lines(value) -> str:
@@ -139,16 +171,27 @@ def parse_vacancies(name: str, data: bytes) -> list[VacancyRow]:
     text = data.decode("utf-8-sig")
     if name.lower().endswith(".json"):
         payload = json.loads(text)
-        rows = payload.get("vacancies", payload.get("items", [])) if isinstance(payload, dict) else payload
+        rows = (
+            payload.get("vacancies", payload.get("items", []))
+            if isinstance(payload, dict)
+            else payload
+        )
     else:
-        rows = list(csv.DictReader(io.StringIO(text), delimiter=";" if text.count(";") > text.count(",") else ","))
+        rows = list(
+            csv.DictReader(
+                io.StringIO(text),
+                delimiter=";" if text.count(";") > text.count(",") else ",",
+            )
+        )
     result = []
     for index, row in enumerate(rows, 1):
         if not isinstance(row, dict):
-            raise ValueError(f"Строка {index}: ожидается объект с полями вакансии.")
+            raise ValueError(f"Строка {index}: ожидается объект с полями вакансии.")  # noqa: TRY004 - invalid file contents
         employer, title = _pick(row, "employer"), _pick(row, "title")
         if not employer or not title:
-            raise ValueError(f"Строка {index}: нужны работодатель (employer) и название (title).")
+            raise ValueError(
+                f"Строка {index}: нужны работодатель (employer) и название (title)."
+            )
         if isinstance(employer, dict):
             employer = employer.get("name") or ""
         body = _pick(row, "text") or ""
@@ -158,10 +201,19 @@ def parse_vacancies(name: str, data: bytes) -> list[VacancyRow]:
         if requirements:
             body += "\nТребования:\n" + _as_lines(requirements)
         if not str(body).strip():
-            raise ValueError(f"Строка {index}: нет текста вакансии (text или duties/requirements).")
-        result.append(VacancyRow(employer=" ".join(str(employer).split()), title=" ".join(str(title).split()),
-                                 text=f"{title}\n{str(body).strip()}", published_at=_date(_pick(row, "published_at")),
-                                 url=str(_pick(row, "url") or ""), region=str(_pick(row, "region") or "")))
+            raise ValueError(
+                f"Строка {index}: нет текста вакансии (text или duties/requirements)."
+            )
+        result.append(
+            VacancyRow(
+                employer=" ".join(str(employer).split()),
+                title=" ".join(str(title).split()),
+                text=f"{title}\n{str(body).strip()}",
+                published_at=_date(_pick(row, "published_at")),
+                url=str(_pick(row, "url") or ""),
+                region=str(_pick(row, "region") or ""),
+            )
+        )
     if not result:
         raise ValueError("В файле нет вакансий.")
     return result

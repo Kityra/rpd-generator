@@ -2,10 +2,11 @@
 
 import logging
 import re
+from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from time import monotonic
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 import httpx
 from openai import APIConnectionError, APITimeoutError
@@ -13,12 +14,16 @@ from pydantic import ValidationError
 
 from orchestration.resilience import ExternalUnavailable
 
-
 LOG = logging.getLogger(__name__)
 OUTCOME_LABELS = {
-    "ok": "успешно", "validation_error": "ответ не прошёл проверку схемы", "timeout": "истекло время ожидания",
-    "circuit_open": "запросы к модели временно приостановлены", "moderated": "ответ ограничен модерацией",
-    "truncated": "ответ модели обрезан по длине", "unavailable": "сервис модели недоступен", "error": "ошибка вызова",
+    "ok": "успешно",
+    "validation_error": "ответ не прошёл проверку схемы",
+    "timeout": "истекло время ожидания",
+    "circuit_open": "запросы к модели временно приостановлены",
+    "moderated": "ответ ограничен модерацией",
+    "truncated": "ответ модели обрезан по длине",
+    "unavailable": "сервис модели недоступен",
+    "error": "ошибка вызова",
     "input_too_large": "запрос больше контекста модели",
     "network_error": "сетевая ошибка",
 }
@@ -36,6 +41,7 @@ class CallScope:
 @dataclass
 class CallStats:
     """Заполняется клиентом модели. Объект общий для потока to_thread и вызывающей задачи."""
+
     model: str = ""
     input_tokens: int | None = None
     output_tokens: int | None = None
@@ -51,12 +57,16 @@ class CallStats:
                 setattr(self, name, (getattr(self, name) or 0) + value)
 
 
-CALL_SCOPE: ContextVar[CallScope] = ContextVar("model_call_scope", default=CallScope())
+CALL_SCOPE: ContextVar[CallScope] = ContextVar("model_call_scope", default=CallScope())  # noqa: B039 - stages replace the entire scope
 CALL_STATS: ContextVar[CallStats | None] = ContextVar("model_call_stats", default=None)
 # Пометки клиента модели для текущей дисциплины (например, удалённые неподтверждённые ссылки).
-GENERATION_NOTES: ContextVar[list[str] | None] = ContextVar("generation_notes", default=None)
+GENERATION_NOTES: ContextVar[list[str] | None] = ContextVar(
+    "generation_notes", default=None
+)
 
-_SECRET = re.compile(r"(?i)\b(api[-_ ]?key|bearer|authorization|token|secret|password)\b\s*[:=]?\s*\S+")
+_SECRET = re.compile(
+    r"(?i)\b(api[-_ ]?key|bearer|authorization|token|secret|password)\b\s*[:=]?\s*\S+"
+)
 _LONG_TOKEN = re.compile(r"\b[A-Za-z0-9_\-]{32,}\b")
 
 
@@ -64,7 +74,11 @@ def sanitize_error(error: BaseException | str | None, limit: int = 500) -> str |
     """Текст ошибки без ключей, токенов и длинных идентификаторов."""
     if error is None:
         return None
-    text = str(error) if not isinstance(error, BaseException) else f"{type(error).__name__}: {error}"
+    text = (
+        str(error)
+        if not isinstance(error, BaseException)
+        else f"{type(error).__name__}: {error}"
+    )
     text = _SECRET.sub(lambda match: f"{match.group(1)}=***", text)
     text = _LONG_TOKEN.sub("***", text)
     text = " ".join(text.split())
@@ -111,7 +125,13 @@ def failure_note(error: BaseException) -> str:
 class RecordingModelClient:
     """Оборачивает клиент модели и пишет журнал каждого вызова generate()."""
 
-    def __init__(self, inner, record: Callable[[dict], Awaitable[None]] | None, *, clock=monotonic):
+    def __init__(
+        self,
+        inner,
+        record: Callable[[dict], Awaitable[None]] | None,
+        *,
+        clock=monotonic,
+    ):
         self.inner = inner
         self.record = record
         self.clock = clock
@@ -131,7 +151,9 @@ class RecordingModelClient:
         started = self.clock()
         error: BaseException | None = None
         try:
-            return await self.inner.generate(output, prompt, payload, context, **options)
+            return await self.inner.generate(
+                output, prompt, payload, context, **options
+            )
         except BaseException as caught:
             error = caught
             raise
@@ -140,24 +162,41 @@ class RecordingModelClient:
             if not isinstance(error, (KeyboardInterrupt, SystemExit)):
                 await self._save(output, stats, started, error, flash)
 
-    async def _save(self, output, stats: CallStats, started: float, error: BaseException | None, flash: bool) -> None:
+    async def _save(
+        self,
+        output,
+        stats: CallStats,
+        started: float,
+        error: BaseException | None,
+        flash: bool,
+    ) -> None:
         if self.record is None:
             return
         scope = CALL_SCOPE.get()
         outcome = classify_outcome(error)
         entry = {
-            "course_id": scope.course_id, "run_id": scope.run_id, "stage": scope.stage or "unknown",
-            "subject": scope.subject, "subject_id": scope.subject_id,
+            "course_id": scope.course_id,
+            "run_id": scope.run_id,
+            "stage": scope.stage or "unknown",
+            "subject": scope.subject,
+            "subject_id": scope.subject_id,
             "output": getattr(output, "__name__", str(output)),
             "model": stats.model or ("flash" if flash else "default"),
             "duration_ms": int(max(0.0, self.clock() - started) * 1000),
-            "input_tokens": stats.input_tokens, "output_tokens": stats.output_tokens,
-            "attempts": stats.attempts or 1, "outcome": outcome,
-            "error": (f"{type(error).__name__}: {OUTCOME_LABELS[outcome]}"
-                      if scope.stage == "llm_judge" and error else sanitize_error(error)),
+            "input_tokens": stats.input_tokens,
+            "output_tokens": stats.output_tokens,
+            "attempts": stats.attempts or 1,
+            "outcome": outcome,
+            "error": (
+                f"{type(error).__name__}: {OUTCOME_LABELS[outcome]}"
+                if scope.stage == "llm_judge" and error
+                else sanitize_error(error)
+            ),
             "parameters": stats.parameters or None,
         }
         try:
             await self.record(entry)
-        except Exception as failure:  # журнал не должен останавливать генерацию
-            LOG.warning("Не удалось записать журнал вызова модели (%s).", type(failure).__name__)
+        except Exception as failure:  # noqa: BLE001 - журнал не должен останавливать генерацию
+            LOG.warning(
+                "Не удалось записать журнал вызова модели (%s).", type(failure).__name__
+            )

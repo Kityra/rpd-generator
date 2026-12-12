@@ -1,8 +1,9 @@
 """Profiles and evidence collection for the three RPD specialists."""
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Literal, NotRequired, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 from pydantic import BaseModel, ConfigDict, StrictInt
 
@@ -65,9 +66,18 @@ PROFILES: dict[ProfileName, SpecialistProfile] = {
     "university": SpecialistProfile(
         "University",
         (
-            IndexSearch("RPD", "Рабочая программа дисциплины {discipline}, {academic_year}, {institution}: "
-                        "учебный план, компетенции, аттестация, темы.", 6, required=True),
-            IndexSearch("Books", "{discipline}: учебники, учебное содержание и библиография для курса.", 3),
+            IndexSearch(
+                "RPD",
+                "Рабочая программа дисциплины {discipline}, {academic_year}, {institution}: "
+                "учебный план, компетенции, аттестация, темы.",
+                6,
+                required=True,
+            ),
+            IndexSearch(
+                "Books",
+                "{discipline}: учебники, учебное содержание и библиография для курса.",
+                3,
+            ),
         ),
         "Выделяй сведения из фрагментов RPD о направлении, программе, годе, компетенциях, темах и аттестации. "
         "Указывай вуз, год и программу, если они видны в источнике. Сведения из другого периода или другой "
@@ -76,7 +86,13 @@ PROFILES: dict[ProfileName, SpecialistProfile] = {
     ),
     "science": SpecialistProfile(
         "Science",
-        (IndexSearch("Books", "{discipline}: учебники, научные работы, ключевые понятия и методы.", 3),),
+        (
+            IndexSearch(
+                "Books",
+                "{discipline}: учебники, научные работы, ключевые понятия и методы.",
+                3,
+            ),
+        ),
         "Подбирай материалы к дисциплине, учебные темы, книги и научные работы. "
         "Если библиографическая карточка свежей статьи действительно релевантна, предложи конкретную тему "
         "или практическое задание, которое можно добавить в эту РПД, и сошлись на номере именно этой карточки. "
@@ -87,10 +103,18 @@ PROFILES: dict[ProfileName, SpecialistProfile] = {
     "business": SpecialistProfile(
         "Business",
         (
-            IndexSearch("Priklad", "{discipline}: прикладная деятельность IT-специалиста, "
-                        "рабочие задачи, процессы, стек, артефакты, критерии качества и типичные ошибки.", 4),
-            IndexSearch("HH", "{discipline}: требования в вакансиях, профессиональные навыки, "
-                        "инструменты, рабочие задачи.", 3),
+            IndexSearch(
+                "Priklad",
+                "{discipline}: прикладная деятельность IT-специалиста, "
+                "рабочие задачи, процессы, стек, артефакты, критерии качества и типичные ошибки.",
+                4,
+            ),
+            IndexSearch(
+                "HH",
+                "{discipline}: требования в вакансиях, профессиональные навыки, "
+                "инструменты, рабочие задачи.",
+                3,
+            ),
         ),
         "По Priklad выделяй описания прикладной деятельности: задачи, процессы, стек, "
         "результаты работы, критерии качества и типичные ошибки. По HH выделяй навыки "
@@ -120,10 +144,15 @@ def analyse_fragments(
         "на котором основано наблюдение. Пропускай всё, чего нет в источниках. "
         "Если материалы нерелевантны, верни пустой список findings."
     )
-    payload = json.dumps({
-        "subject": subject,
-        "fragments": [{"number": i, **part} for i, part in enumerate(fragments, start=1)],
-    }, ensure_ascii=False)
+    payload = json.dumps(
+        {
+            "subject": subject,
+            "fragments": [
+                {"number": i, **part} for i, part in enumerate(fragments, start=1)
+            ],
+        },
+        ensure_ascii=False,
+    )
     result = Findings.model_validate_json(generate(instructions, payload))
     findings = []
     for item in result.findings[:4]:

@@ -1,8 +1,9 @@
 """LangGraph workflow for a single working course programme."""
 
 import json
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, TypedDict
+from typing import Any, TypedDict
 
 from jsonschema import Draft202012Validator
 from langgraph.checkpoint.memory import InMemorySaver
@@ -77,7 +78,9 @@ MAX_INTERVIEW_ANSWERS = 3
 WORKLOAD_FIELDS = frozenset({"workload", "activityHours", "hours"})
 
 
-def include_scientific_suggestions(document: dict, suggestions: list[ArticleSuggestion]) -> None:
+def include_scientific_suggestions(
+    document: dict, suggestions: list[ArticleSuggestion]
+) -> None:
     if not suggestions:
         return
     title = "Свежие исследования и учебные предложения"
@@ -90,7 +93,11 @@ def include_scientific_suggestions(document: dict, suggestions: list[ArticleSugg
         f"{index}. {item['idea']}\nИсточник: {item['title']} — {item['url']} ({labels[item['status']]})."
         for index, item in enumerate(suggestions, 1)
     )
-    existing = [item for item in document.get("appendices", []) if item["title"].casefold() != title.casefold()]
+    existing = [
+        item
+        for item in document.get("appendices", [])
+        if item["title"].casefold() != title.casefold()
+    ]
     document["appendices"] = [*existing, {"title": title, "content": content}]
 
 
@@ -98,7 +105,11 @@ def response_schema_for(schema: dict[str, Any]) -> dict[str, Any]:
     """Build the structured output shape from the canonical validation schema."""
 
     def shape(node: dict[str, Any]) -> dict[str, Any]:
-        result = {key: node[key] for key in ("$ref", "type", "description", "enum") if key in node}
+        result = {
+            key: node[key]
+            for key in ("$ref", "type", "description", "enum")
+            if key in node
+        }
         if "properties" in node:
             original_required = set(node.get("required", []))
             properties = {}
@@ -106,28 +117,45 @@ def response_schema_for(schema: dict[str, Any]) -> dict[str, Any]:
                 if key in WORKLOAD_FIELDS or key == "competenceLearningOutcomes":
                     continue
                 field = shape(property_schema)
-                properties[key] = field if key in original_required else {"anyOf": [field, {"type": "null"}]}
-            result.update(properties=properties, required=list(properties), additionalProperties=False)
+                properties[key] = (
+                    field
+                    if key in original_required
+                    else {"anyOf": [field, {"type": "null"}]}
+                )
+            result.update(
+                properties=properties,
+                required=list(properties),
+                additionalProperties=False,
+            )
         if "items" in node:
             result["items"] = shape(node["items"])
         return result
 
-    properties = {"document": shape(schema), "questions": {"type": "array", "items": {"type": "string"}}}
+    properties = {
+        "document": shape(schema),
+        "questions": {"type": "array", "items": {"type": "string"}},
+    }
     return {
         "type": "object",
         "properties": properties,
         "required": list(properties),
         "additionalProperties": False,
-        "$defs": {name: shape(definition) for name, definition in schema.get("$defs", {}).items()
-                  if name not in {"workload", "semesterWorkload"}},
+        "$defs": {
+            name: shape(definition)
+            for name, definition in schema.get("$defs", {}).items()
+            if name not in {"workload", "semesterWorkload"}
+        },
     }
 
 
 def omit_unfilled_fields(value: Any) -> Any:
     """Удалить пустые поля и старые поля нагрузки из черновика РПД."""
     if isinstance(value, dict):
-        return {key: omit_unfilled_fields(child) for key, child in value.items()
-                if child is not None and key not in WORKLOAD_FIELDS}
+        return {
+            key: omit_unfilled_fields(child)
+            for key, child in value.items()
+            if child is not None and key not in WORKLOAD_FIELDS
+        }
     if isinstance(value, list):
         return [omit_unfilled_fields(child) for child in value]
     return value
@@ -135,10 +163,20 @@ def omit_unfilled_fields(value: Any) -> Any:
 
 def find_placeholders(value: Any, path: str = "$") -> list[str]:
     if isinstance(value, dict):
-        return [match for key, child in value.items() for match in find_placeholders(child, f"{path}.{key}")]
+        return [
+            match
+            for key, child in value.items()
+            for match in find_placeholders(child, f"{path}.{key}")
+        ]
     if isinstance(value, list):
-        return [match for index, child in enumerate(value) for match in find_placeholders(child, f"{path}[{index}]")]
-    return [path] if isinstance(value, str) and value.strip().casefold() == "netu" else []
+        return [
+            match
+            for index, child in enumerate(value)
+            for match in find_placeholders(child, f"{path}[{index}]")
+        ]
+    return (
+        [path] if isinstance(value, str) and value.strip().casefold() == "netu" else []
+    )
 
 
 def build_rpd_graph(
@@ -154,14 +192,21 @@ def build_rpd_graph(
 
     def research_node(profile: ProfileName):
         def retrieve(state: RpdState) -> dict:
-            return {profile: research(profile, RpdRequest.model_validate(state["request"]))}
+            return {
+                profile: research(profile, RpdRequest.model_validate(state["request"]))
+            }
 
         return retrieve
 
     def draft(state: RpdState) -> dict:
         request = state["request"]
-        source_notices = list(dict.fromkeys(note for profile in PROFILES
-                                           for note in state[profile].get("source_notices", [])))
+        source_notices = list(
+            dict.fromkeys(
+                note
+                for profile in PROFILES
+                for note in state[profile].get("source_notices", [])
+            )
+        )
         request_data = {
             "request": request,
             "research": {
@@ -179,7 +224,9 @@ def build_rpd_graph(
             instructions += SCIENCE_CONTEXT
         request_data["interviewAnswers"] = state.get("answers", [])
         for attempt in range(2):
-            payload = json.dumps(request_data, ensure_ascii=False, separators=(",", ":"))
+            payload = json.dumps(
+                request_data, ensure_ascii=False, separators=(",", ":")
+            )
             raw = generate(instructions, payload, response_schema).strip()
             if raw.startswith("```json\n") and raw.endswith("```"):
                 raw = raw[8:-3].strip()
@@ -187,9 +234,13 @@ def build_rpd_graph(
                 proposal = DraftProposal.model_validate_json(raw)
             except ValidationError as error:
                 if attempt == 0:
-                    request_data["schemaErrors"] = ["Ответ должен содержать объект document. Добавь массив строк questions."]
+                    request_data["schemaErrors"] = [
+                        "Ответ должен содержать объект document. Добавь массив строк questions."
+                    ]
                     continue
-                raise RuntimeError("Модель вернула ответ, который не удалось прочитать как черновик РПД.") from error
+                raise RuntimeError(
+                    "Модель вернула ответ, который не удалось прочитать как черновик РПД."
+                ) from error
 
             document = omit_unfilled_fields(proposal.document)
             document["documentType"] = "рабочая программа дисциплины"
@@ -197,9 +248,15 @@ def build_rpd_graph(
             for key in ("metadata", "discipline"):
                 if not isinstance(document.get(key), dict):
                     document[key] = {}
-            document["metadata"].update(institution=request["institution"], academicYear=request["academic_year"])
+            document["metadata"].update(
+                institution=request["institution"],
+                academicYear=request["academic_year"],
+            )
             document["discipline"]["name"] = request["discipline"]
-            errors = [f"{error.json_path}: {error.message[:180]}" for error in validator.iter_errors(document)]
+            errors = [
+                f"{error.json_path}: {error.message[:180]}"
+                for error in validator.iter_errors(document)
+            ]
             if not errors or attempt == 1:
                 break
             request_data["previousDraft"] = document
@@ -207,37 +264,65 @@ def build_rpd_graph(
         if not errors:
             include_scientific_suggestions(document, scientific_suggestions)
             if source_notices:
-                document["sourceNotes"] = list(dict.fromkeys([*document.get("sourceNotes", []), *source_notices]))
+                document["sourceNotes"] = list(
+                    dict.fromkeys([*document.get("sourceNotes", []), *source_notices])
+                )
         return {"document": document, "proposed_questions": proposal.questions}
 
     def review(state: RpdState) -> dict:
         document = omit_unfilled_fields(state["document"])
         questions = []
         for error in validator.iter_errors(document):
-            questions.append(f"Уточните данные для поля {error.json_path} согласно схеме РПД.")
+            questions.append(
+                f"Уточните данные для поля {error.json_path} согласно схеме РПД."
+            )
         for path in find_placeholders(document):
             questions.append(f"Какое значение указать в поле {path}?")
 
         programs = document.get("programs")
         if not isinstance(programs, list) or not any(
-            isinstance(program, dict) and (program.get("programCode") or program.get("programName"))
+            isinstance(program, dict)
+            and (program.get("programCode") or program.get("programName"))
             for program in programs
         ):
-            questions.append("Для какого направления подготовки составляется РПД? Укажите код и название.")
+            questions.append(
+                "Для какого направления подготовки составляется РПД? Укажите код и название."
+            )
         purpose = document.get("purposeAndTasks")
-        if not isinstance(purpose, dict) or not (purpose.get("goals") or purpose.get("tasks")):
-            questions.append("Какова цель освоения дисциплины и какие задачи нужно перечислить?")
-        if not document.get("competencies"):
-            questions.append("Какие утверждённые компетенции формирует дисциплина? Укажите коды и формулировки.")
-        curriculum = document.get("curriculum")
-        if not isinstance(curriculum, list) or not curriculum or any(
-            not isinstance(semester, dict) or not semester.get("topics") for semester in curriculum
+        if not isinstance(purpose, dict) or not (
+            purpose.get("goals") or purpose.get("tasks")
         ):
-            questions.append("В каких семестрах изучается дисциплина и какие темы нужно включить?")
-        model_questions = [q.strip() for q in state["proposed_questions"] if any(c.isalpha() for c in q)]
+            questions.append(
+                "Какова цель освоения дисциплины и какие задачи нужно перечислить?"
+            )
+        if not document.get("competencies"):
+            questions.append(
+                "Какие утверждённые компетенции формирует дисциплина? Укажите коды и формулировки."
+            )
+        curriculum = document.get("curriculum")
+        if (
+            not isinstance(curriculum, list)
+            or not curriculum
+            or any(
+                not isinstance(semester, dict) or not semester.get("topics")
+                for semester in curriculum
+            )
+        ):
+            questions.append(
+                "В каких семестрах изучается дисциплина и какие темы нужно включить?"
+            )
+        model_questions = [
+            q.strip()
+            for q in state["proposed_questions"]
+            if any(c.isalpha() for c in q)
+        ]
         questions.extend(model_questions[:6])
         unique_questions = list(dict.fromkeys(questions))
-        return {"document": document, "questions": unique_questions, "ready": not unique_questions}
+        return {
+            "document": document,
+            "questions": unique_questions,
+            "ready": not unique_questions,
+        }
 
     def interview(state: RpdState) -> dict:
         answers = state.get("answers", [])
@@ -267,6 +352,10 @@ def build_rpd_graph(
     graph.add_node("review", review)
     graph.add_node("interview", interview)
     graph.add_edge("draft", "review")
-    graph.add_conditional_edges("review", after_review, {"interview": "interview", END: END})
+    graph.add_conditional_edges(
+        "review", after_review, {"interview": "interview", END: END}
+    )
     graph.add_edge("interview", "draft")
-    return graph.compile(checkpointer=checkpointer if checkpointer is not None else InMemorySaver())
+    return graph.compile(
+        checkpointer=checkpointer if checkpointer is not None else InMemorySaver()
+    )

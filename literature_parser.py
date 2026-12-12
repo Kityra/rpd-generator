@@ -34,13 +34,14 @@ import re
 import sys
 import unicodedata
 from collections import Counter
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from html.parser import HTMLParser
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Iterable, Literal, Sequence
+from typing import Any, Literal, Self
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
 from xml.etree import ElementTree
 
@@ -71,9 +72,9 @@ SourceKind = Literal["textbook", "article"]
 
 # DOI-префиксы рецензируемых российских изданий по математике и информатике.
 TRUSTED_DOI_PREFIXES: dict[str, str] = {
-    "10.4213": "Math-Net.Ru",          # журналы МИАН и Math-Net.Ru
-    "10.15514": "Труды ИСП РАН",       # Институт системного программирования РАН
-    "10.14357": "ФИЦ ИУ РАН",          # «Информатика и её применения» и др.
+    "10.4213": "Math-Net.Ru",  # журналы МИАН и Math-Net.Ru
+    "10.15514": "Труды ИСП РАН",  # Институт системного программирования РАН
+    "10.14357": "ФИЦ ИУ РАН",  # «Информатика и её применения» и др.
     "10.20537": "Компьютерные исследования и моделирование",
 }
 MATH_PREFIXES = ("10.4213",)
@@ -81,29 +82,120 @@ IT_PREFIXES = ("10.15514", "10.14357", "10.20537")
 
 # Вузовские и академические домены (поиск PDF через Yandex Search).
 EDU_DOMAINS = (
-    "mipt.ru", "msu.ru", "hse.ru", "itmo.ru", "ifmo.ru", "spbu.ru", "nsu.ru", "mccme.ru",
-    "mathnet.ru", "math-net.ru", "mi-ras.ru", "ispras.ru", "ccas.ru", "machinelearning.ru",
-    "bmstu.ru", "spbstu.ru", "urfu.ru", "kpfu.ru", "tsu.ru", "unn.ru", "keldysh.ru", "edu.ru",
+    "mipt.ru",
+    "msu.ru",
+    "hse.ru",
+    "itmo.ru",
+    "ifmo.ru",
+    "spbu.ru",
+    "nsu.ru",
+    "mccme.ru",
+    "mathnet.ru",
+    "math-net.ru",
+    "mi-ras.ru",
+    "ispras.ru",
+    "ccas.ru",
+    "machinelearning.ru",
+    "bmstu.ru",
+    "spbstu.ru",
+    "urfu.ru",
+    "kpfu.ru",
+    "tsu.ru",
+    "unn.ru",
+    "keldysh.ru",
+    "edu.ru",
 )
 EBS_DOMAINS: dict[str, str] = {
-    "urait.ru": "Юрайт", "e.lanbook.com": "Лань", "znanium.ru": "Znanium", "znanium.com": "Znanium",
-    "ibooks.ru": "Ibooks", "book.ru": "BOOK.ru", "biblioclub.ru": "Университетская библиотека онлайн",
-    "iprbookshop.ru": "IPR SMART", "studentlibrary.ru": "Консультант студента",
+    "urait.ru": "Юрайт",
+    "e.lanbook.com": "Лань",
+    "znanium.ru": "Znanium",
+    "znanium.com": "Znanium",
+    "ibooks.ru": "Ibooks",
+    "book.ru": "BOOK.ru",
+    "biblioclub.ru": "Университетская библиотека онлайн",
+    "iprbookshop.ru": "IPR SMART",
+    "studentlibrary.ru": "Консультант студента",
 }
-TRUSTED_ARTICLE_DOMAINS = ("cyberleninka.ru", "mathnet.ru", "doi.org", "elibrary.ru", "ispras.ru")
+TRUSTED_ARTICLE_DOMAINS = (
+    "cyberleninka.ru",
+    "mathnet.ru",
+    "doi.org",
+    "elibrary.ru",
+    "ispras.ru",
+)
 BLOCKED_DOMAINS = (
-    "studfile.net", "studfiles.net", "studfiles.ru", "studopedia.ru", "studopedia.org", "studwood.net",
-    "studbooks.net", "studme.org", "allbest.ru", "knowledge.allbest.ru", "otvet.mail.ru", "mail.ru",
-    "twirpx.com", "twirpx.org", "docplayer.ru", "docplayer.com", "dokumen.pub", "pdfcoffee.com",
-    "vdoc.pub", "libgen.rs", "libgen.is", "libgen.li", "z-lib.org", "bookfi.net", "scribd.com",
-    "myshared.ru", "ppt-online.org", "infourok.ru", "nsportal.ru", "multiurok.ru", "5fan.ru",
-    "bibliofond.ru", "referat.ru", "vk.com", "t.me", "ozlib.com", "litmir.me", "rulit.me",
-    "obuchalka.org", "djvu.online", "en.ppt-online.org", "studentopedia.ru", "lektsii.org",
+    "studfile.net",
+    "studfiles.net",
+    "studfiles.ru",
+    "studopedia.ru",
+    "studopedia.org",
+    "studwood.net",
+    "studbooks.net",
+    "studme.org",
+    "allbest.ru",
+    "knowledge.allbest.ru",
+    "otvet.mail.ru",
+    "mail.ru",
+    "twirpx.com",
+    "twirpx.org",
+    "docplayer.ru",
+    "docplayer.com",
+    "dokumen.pub",
+    "pdfcoffee.com",
+    "vdoc.pub",
+    "libgen.rs",
+    "libgen.is",
+    "libgen.li",
+    "z-lib.org",
+    "bookfi.net",
+    "scribd.com",
+    "myshared.ru",
+    "ppt-online.org",
+    "infourok.ru",
+    "nsportal.ru",
+    "multiurok.ru",
+    "5fan.ru",
+    "bibliofond.ru",
+    "referat.ru",
+    "vk.com",
+    "t.me",
+    "ozlib.com",
+    "litmir.me",
+    "rulit.me",
+    "obuchalka.org",
+    "djvu.online",
+    "en.ppt-online.org",
+    "studentopedia.ru",
+    "lektsii.org",
 )
 JUNK_EXTENSIONS = {
-    ".csv", ".tsv", ".xls", ".xlsx", ".json", ".jsonl", ".xml", ".parquet", ".zip", ".rar", ".7z",
-    ".gz", ".tar", ".txt", ".log", ".sql", ".py", ".ipynb", ".doc", ".docx", ".ppt", ".pptx",
-    ".rtf", ".odt", ".pkl", ".npy", ".exe",
+    ".csv",
+    ".tsv",
+    ".xls",
+    ".xlsx",
+    ".json",
+    ".jsonl",
+    ".xml",
+    ".parquet",
+    ".zip",
+    ".rar",
+    ".7z",
+    ".gz",
+    ".tar",
+    ".txt",
+    ".log",
+    ".sql",
+    ".py",
+    ".ipynb",
+    ".doc",
+    ".docx",
+    ".ppt",
+    ".pptx",
+    ".rtf",
+    ".odt",
+    ".pkl",
+    ".npy",
+    ".exe",
 }
 
 # Издательства: (каноническое имя, регулярное выражение). Общие слова требуют контекста «М.: …».
@@ -114,25 +206,61 @@ PUBLISHERS: tuple[tuple[str, str], ...] = (
     ("ДМК Пресс", r"дмк\s*пресс|dmk\s*press"),
     ("БХВ-Петербург", r"бхв[\s-]*петербург"),
     ("Юрайт", r"юрайт|urait"),
-    ("Лань", r"(?:изд(?:ательство|-во)?\.?\s*[«\"]?|" + _CITY + r"[«\"]?)лань\b|e\.lanbook\.com"),
-    ("Питер", r"(?:изд(?:ательство|-во)?\.?\s*[«\"]?|" + _CITY + r"[«\"]?|издательский\s+дом\s+[«\"]?)питер\b"),
+    (
+        "Лань",
+        r"(?:изд(?:ательство|-во)?\.?\s*[«\"]?|"
+        + _CITY
+        + r"[«\"]?)лань\b|e\.lanbook\.com",
+    ),
+    (
+        "Питер",
+        r"(?:изд(?:ательство|-во)?\.?\s*[«\"]?|"
+        + _CITY
+        + r"[«\"]?|издательский\s+дом\s+[«\"]?)питер\b",
+    ),
     ("Вильямс", r"вильямс|williams\s+publishing"),
-    ("Диалектика", r"(?:изд(?:ательство|-во)?\.?\s*[«\"]?|" + _CITY + r"[«\"]?|ооо\s+[«\"]?)диалектика"),
-    ("Бином. Лаборатория знаний", r"бином\.?\s*лаборатория\s+знаний|лаборатория\s+знаний"),
+    (
+        "Диалектика",
+        r"(?:изд(?:ательство|-во)?\.?\s*[«\"]?|"
+        + _CITY
+        + r"[«\"]?|ооо\s+[«\"]?)диалектика",
+    ),
+    (
+        "Бином. Лаборатория знаний",
+        r"бином\.?\s*лаборатория\s+знаний|лаборатория\s+знаний",
+    ),
     ("Наука", _CITY + r"[«\"]?наука\b|издательство\s+[«\"]?наука"),
-    ("Высшая школа", _CITY + r"[«\"]?высшая\s+школа|издательство\s+[«\"]?высшая\s+школа"),
+    (
+        "Высшая школа",
+        _CITY + r"[«\"]?высшая\s+школа|издательство\s+[«\"]?высшая\s+школа",
+    ),
     ("Мир", _CITY + r"[«\"]?мир\b|издательство\s+[«\"]?мир[»\"]"),
     ("URSS", r"\burss\b|едиториал\s+урсс|ленанд"),
     ("Инфра-М", r"инфра[\s-]*м\b"),
     ("Солон-пресс", r"солон[\s-]*пресс"),
     ("Интуит", r"интуит|intuit\.ru"),
-    ("Издательский дом ВШЭ", r"(?:изд(?:ательский\s+дом|ательство|-во)\.?\s*)(?:ниу\s+)?вшэ|издательский\s+дом\s+высшей\s+школы\s+экономики"),
-    ("Издательство МГУ", r"изд(?:ательство|-во)\.?\s*(?:московского\s+университета|мгу)"),
-    ("МФТИ", r"изд(?:ательство|-во)?\.?\s*мфти|московский\s+физико-технический\s+институт"),
+    (
+        "Издательский дом ВШЭ",
+        r"(?:изд(?:ательский\s+дом|ательство|-во)\.?\s*)(?:ниу\s+)?вшэ|издательский\s+дом\s+высшей\s+школы\s+экономики",
+    ),
+    (
+        "Издательство МГУ",
+        r"изд(?:ательство|-во)\.?\s*(?:московского\s+университета|мгу)",
+    ),
+    (
+        "МФТИ",
+        r"изд(?:ательство|-во)?\.?\s*мфти|московский\s+физико-технический\s+институт",
+    ),
     ("Издательство МГТУ им. Н. Э. Баумана", r"мгту\s+им\.?\s*н\.?\s*э\.?\s*баумана"),
     ("Университет ИТМО", r"университет\s+итмо|ниу\s+итмо"),
-    ("Издательство СПбГУ", r"изд(?:ательство|-во)\.?\s*(?:спбгу|санкт-петербургского\s+(?:государственного\s+)?университета)"),
-    ("НГУ", r"(?:изд(?:ательство|-во)|ипц)\.?\s*нгу|новосибирский\s+государственный\s+университет"),
+    (
+        "Издательство СПбГУ",
+        r"изд(?:ательство|-во)\.?\s*(?:спбгу|санкт-петербургского\s+(?:государственного\s+)?университета)",
+    ),
+    (
+        "НГУ",
+        r"(?:изд(?:ательство|-во)|ипц)\.?\s*нгу|новосибирский\s+государственный\s+университет",
+    ),
     ("Регулярная и хаотическая динамика", r"регулярная\s+и\s+хаотическая\s+динамика"),
 )
 ACADEMIC_AFFILIATION = re.compile(
@@ -143,43 +271,232 @@ ACADEMIC_AFFILIATION = re.compile(
 
 # Области знаний, которые отсекают медицину, экономику, юриспруденцию и т. п.
 FORBIDDEN_FIELDS = (
-    "medicine", "nursing", "health", "dentistry", "veterinary", "pharmacology", "economics",
-    "business", "law", "psychology", "arts and humanities", "agricultural", "immunology",
-    "neuroscience", "sociology", "political", "history", "philosophy", "education",
-    "медицин", "здоров", "экономик", "бизнес", "право", "юрид", "психолог", "образован",
-    "сельск", "фармац", "социол", "истори", "философ", "политолог",
+    "medicine",
+    "nursing",
+    "health",
+    "dentistry",
+    "veterinary",
+    "pharmacology",
+    "economics",
+    "business",
+    "law",
+    "psychology",
+    "arts and humanities",
+    "agricultural",
+    "immunology",
+    "neuroscience",
+    "sociology",
+    "political",
+    "history",
+    "philosophy",
+    "education",
+    "медицин",
+    "здоров",
+    "экономик",
+    "бизнес",
+    "право",
+    "юрид",
+    "психолог",
+    "образован",
+    "сельск",
+    "фармац",
+    "социол",
+    "истори",
+    "философ",
+    "политолог",
 )
 NEGATIVE_WORDS = (
-    "медицина", "медицинский", "клинический", "пациент", "пациентов", "болезнь", "заболевание",
-    "хирургия", "терапия", "фармакология", "стоматология", "кардиология", "онкология",
-    "экономический", "экономика", "бухгалтерский", "налоговый", "маркетинг", "юридический",
-    "правовой", "судебный", "уголовный", "законодательство", "психологический", "педагогический",
-    "школьники", "преподавание", "clinical", "patients", "disease", "medical", "economic",
-    "legal", "law", "therapy", "surgery",
+    "медицина",
+    "медицинский",
+    "клинический",
+    "пациент",
+    "пациентов",
+    "болезнь",
+    "заболевание",
+    "хирургия",
+    "терапия",
+    "фармакология",
+    "стоматология",
+    "кардиология",
+    "онкология",
+    "экономический",
+    "экономика",
+    "бухгалтерский",
+    "налоговый",
+    "маркетинг",
+    "юридический",
+    "правовой",
+    "судебный",
+    "уголовный",
+    "законодательство",
+    "психологический",
+    "педагогический",
+    "школьники",
+    "преподавание",
+    "clinical",
+    "patients",
+    "disease",
+    "medical",
+    "economic",
+    "legal",
+    "law",
+    "therapy",
+    "surgery",
 )
 POSITIVE_WORDS = (
-    "алгоритм", "нейронный", "нейросеть", "вычислительный", "матрица", "уравнение", "геометрия",
-    "вероятность", "информационный", "компьютерный", "программирование", "машинный", "модель",
-    "оптимизация", "обучение", "агент", "функция", "пространство", "граф", "данные",
-    "algorithm", "neural", "learning", "matrix", "equation", "geometry", "optimization", "agent",
+    "алгоритм",
+    "нейронный",
+    "нейросеть",
+    "вычислительный",
+    "матрица",
+    "уравнение",
+    "геометрия",
+    "вероятность",
+    "информационный",
+    "компьютерный",
+    "программирование",
+    "машинный",
+    "модель",
+    "оптимизация",
+    "обучение",
+    "агент",
+    "функция",
+    "пространство",
+    "граф",
+    "данные",
+    "algorithm",
+    "neural",
+    "learning",
+    "matrix",
+    "equation",
+    "geometry",
+    "optimization",
+    "agent",
 )
 
 
 _TOKEN = re.compile(r"[0-9a-zа-я]+", re.IGNORECASE)
-_RU_SUFFIXES = tuple(sorted({
-    "иями", "ями", "ами", "ением", "ием", "ией", "иях", "ость", "ости", "остей", "ения", "ение",
-    "ений", "ениям", "ениях", "ого", "его", "ому", "ему", "ыми", "ими", "ых", "их", "ая", "яя",
-    "ое", "ее", "ые", "ие", "ой", "ей", "ый", "ий", "ов", "ев", "ам", "ям", "ах", "ях", "ом",
-    "ем", "ую", "юю", "а", "я", "ы", "и", "у", "ю", "е", "о", "ь",
-}, key=len, reverse=True))
+_RU_SUFFIXES = tuple(
+    sorted(
+        {
+            "иями",
+            "ями",
+            "ами",
+            "ением",
+            "ием",
+            "ией",
+            "иях",
+            "ость",
+            "ости",
+            "остей",
+            "ения",
+            "ение",
+            "ений",
+            "ениям",
+            "ениях",
+            "ого",
+            "его",
+            "ому",
+            "ему",
+            "ыми",
+            "ими",
+            "ых",
+            "их",
+            "ая",
+            "яя",
+            "ое",
+            "ее",
+            "ые",
+            "ие",
+            "ой",
+            "ей",
+            "ый",
+            "ий",
+            "ов",
+            "ев",
+            "ам",
+            "ям",
+            "ах",
+            "ях",
+            "ом",
+            "ем",
+            "ую",
+            "юю",
+            "а",
+            "я",
+            "ы",
+            "и",
+            "у",
+            "ю",
+            "е",
+            "о",
+            "ь",
+        },
+        key=len,
+        reverse=True,
+    )
+)
 _EN_SUFFIXES = ("ations", "ation", "ings", "ing", "ies", "es", "ed", "s")
 STEM_LENGTH = 7
 STOPWORDS = {
-    "и", "в", "во", "на", "с", "со", "по", "для", "от", "до", "из", "к", "о", "об", "при", "как",
-    "или", "а", "но", "не", "что", "это", "его", "их", "the", "of", "and", "in", "for", "on",
-    "with", "to", "a", "an", "by", "at", "from", "is", "are", "основе", "основы", "основа",
-    "введение", "учебное", "учебник", "пособие", "курс", "лекции", "лекций", "часть", "тема",
-    "раздел", "издание", "изд", "pdf", "book", "textbook", "introduction",
+    "и",
+    "в",
+    "во",
+    "на",
+    "с",
+    "со",
+    "по",
+    "для",
+    "от",
+    "до",
+    "из",
+    "к",
+    "о",
+    "об",
+    "при",
+    "как",
+    "или",
+    "а",
+    "но",
+    "не",
+    "что",
+    "это",
+    "его",
+    "их",
+    "the",
+    "of",
+    "and",
+    "in",
+    "for",
+    "on",
+    "with",
+    "to",
+    "a",
+    "an",
+    "by",
+    "at",
+    "from",
+    "is",
+    "are",
+    "основе",
+    "основы",
+    "основа",
+    "введение",
+    "учебное",
+    "учебник",
+    "пособие",
+    "курс",
+    "лекции",
+    "лекций",
+    "часть",
+    "тема",
+    "раздел",
+    "издание",
+    "изд",
+    "pdf",
+    "book",
+    "textbook",
+    "introduction",
 }
 
 
@@ -197,6 +514,7 @@ def strip_tags(text: str) -> str:
 
 def _unescape(text: str) -> str:
     import html as _html
+
     return _html.unescape(text)
 
 
@@ -217,7 +535,9 @@ def stem(word: str) -> str:
 
 def stems(text: str, *, drop_stopwords: bool = True) -> list[str]:
     tokens = _TOKEN.findall(normalise(text))
-    return [stem(token) for token in tokens if not (drop_stopwords and token in STOPWORDS)]
+    return [
+        stem(token) for token in tokens if not (drop_stopwords and token in STOPWORDS)
+    ]
 
 
 def stem_set(text: str) -> frozenset[str]:
@@ -232,7 +552,11 @@ def has_cyrillic(text: str) -> bool:
     letters = [char for char in text or "" if char.isalpha()]
     if not letters:
         return False
-    return sum("а" <= char.lower() <= "я" or char.lower() == "ё" for char in letters) / len(letters) > 0.4
+    return (
+        sum("а" <= char.lower() <= "я" or char.lower() == "ё" for char in letters)
+        / len(letters)
+        > 0.4
+    )
 
 
 _EDITION = re.compile(
@@ -257,14 +581,20 @@ def levenshtein_ratio(first: str, second: str) -> float:
     for i, left in enumerate(first, 1):
         current = [i]
         for j, right in enumerate(second, 1):
-            current.append(min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (left != right)))
+            current.append(
+                min(
+                    previous[j] + 1,
+                    current[j - 1] + 1,
+                    previous[j - 1] + (left != right),
+                )
+            )
         previous = current
     return 1 - previous[-1] / max(len(first), len(second))
 
 
 def _trigrams(text: str) -> Counter:
     padded = f"  {text} "
-    return Counter(padded[i:i + 3] for i in range(len(padded) - 2))
+    return Counter(padded[i : i + 3] for i in range(len(padded) - 2))
 
 
 def trigram_cosine(first: str, second: str) -> float:
@@ -272,17 +602,24 @@ def trigram_cosine(first: str, second: str) -> float:
         return 0.0
     left, right = _trigrams(first), _trigrams(second)
     dot = sum(count * right[gram] for gram, count in left.items())
-    norm = math.sqrt(sum(v * v for v in left.values())) * math.sqrt(sum(v * v for v in right.values()))
+    norm = math.sqrt(sum(v * v for v in left.values())) * math.sqrt(
+        sum(v * v for v in right.values())
+    )
     return dot / norm if norm else 0.0
 
 
-def similar_titles(first: str, second: str, threshold: float = DUPLICATE_SIMILARITY) -> bool:
+def similar_titles(
+    first: str, second: str, threshold: float = DUPLICATE_SIMILARITY
+) -> bool:
     left, right = title_key(first), title_key(second)
     if not left or not right:
         return False
     if left == right:
         return True
-    return levenshtein_ratio(left, right) > threshold or trigram_cosine(left, right) > threshold
+    return (
+        levenshtein_ratio(left, right) > threshold
+        or trigram_cosine(left, right) > threshold
+    )
 
 
 def surname(author: str) -> str:
@@ -294,12 +631,21 @@ def surname(author: str) -> str:
     words = [token for token in tokens if not token.endswith(".") and len(token) > 1]
     if not words:
         return ""
-    initials_after = len(tokens) > 1 and tokens[0] in words and all(token.endswith(".") for token in tokens[1:])
+    initials_after = (
+        len(tokens) > 1
+        and tokens[0] in words
+        and all(token.endswith(".") for token in tokens[1:])
+    )
     return normalise(words[0] if initials_after else words[-1])
 
 
 def normalise_doi(value: str) -> str:
-    doi = re.sub(r"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)", "", clean(value), flags=re.IGNORECASE)
+    doi = re.sub(
+        r"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)",
+        "",
+        clean(value),
+        flags=re.IGNORECASE,
+    )
     doi = doi.rstrip(".,;)")
     return doi.lower() if re.fullmatch(r"10\.\d{4,9}/\S+", doi) else ""
 
@@ -307,10 +653,15 @@ def normalise_doi(value: str) -> str:
 def valid_isbn(raw: str) -> str:
     digits = re.sub(r"[^0-9XxХх]", "", raw or "").upper().replace("Х", "X")
     if len(digits) == 10 and re.fullmatch(r"\d{9}[\dX]", digits):
-        total = sum((10 - i) * (10 if char == "X" else int(char)) for i, char in enumerate(digits))
+        total = sum(
+            (10 - i) * (10 if char == "X" else int(char))
+            for i, char in enumerate(digits)
+        )
         return digits if total % 11 == 0 else ""
     if len(digits) == 13 and digits.isdigit() and digits[:3] in {"978", "979"}:
-        total = sum(int(char) * (1 if i % 2 == 0 else 3) for i, char in enumerate(digits))
+        total = sum(
+            int(char) * (1 if i % 2 == 0 else 3) for i, char in enumerate(digits)
+        )
         return digits if total % 10 == 0 else ""
     return ""
 
@@ -323,7 +674,7 @@ def format_isbn(isbn: str) -> str:
 
 def host_of(url: str) -> str:
     host = (urlsplit(url).hostname or "").lower()
-    return host[4:] if host.startswith("www.") else host
+    return host.removeprefix("www.")
 
 
 def domain_in(host: str, domains: Iterable[str]) -> bool:
@@ -335,8 +686,13 @@ def url_key(url: str) -> str:
     if not parts.scheme or not parts.hostname:
         return ""
     host = host_of(url)
-    query = urlencode(sorted((k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
-                             if not k.lower().startswith(("utm_", "fbclid", "yclid", "gclid"))))
+    query = urlencode(
+        sorted(
+            (k, v)
+            for k, v in parse_qsl(parts.query, keep_blank_values=True)
+            if not k.lower().startswith(("utm_", "fbclid", "yclid", "gclid"))
+        )
+    )
     path = re.sub(r"/+$", "", parts.path) or "/"
     if host in {"doi.org", "dx.doi.org"}:
         return "doi:" + normalise_doi(path.lstrip("/"))
@@ -372,7 +728,11 @@ def is_non_literature_file(name: str) -> bool:
 def looks_like_filename(title: str) -> bool:
     """Название похоже на имя файла («Мл4.pdf», «lecture_5»), а не на библиографическое заглавие."""
     text = clean(title)
-    return bool(re.search(r"\.[A-Za-z0-9]{2,5}$", text) or "_" in text or re.fullmatch(r"[\w-]+\d+", text))
+    return bool(
+        re.search(r"\.[A-Za-z0-9]{2,5}$", text)
+        or "_" in text
+        or re.fullmatch(r"[\w-]+\d+", text)
+    )
 
 
 def is_internal_file(name: str) -> bool:
@@ -384,8 +744,11 @@ def is_internal_file(name: str) -> bool:
         return True
     base = re.sub(r"\.[A-Za-z0-9]{1,6}$", "", Path(text).name)
     lowered = normalise(base)
-    if re.search(r"(?:^|[_\-\s])(?:part|chunk|dump|export|copy|draft|tmp|temp|черновик|копия|выгрузка)"
-                 r"(?:[_\-\s]*\d+)?(?:$|[_\-\s])", lowered):
+    if re.search(
+        r"(?:^|[_\-\s])(?:part|chunk|dump|export|copy|draft|tmp|temp|черновик|копия|выгрузка)"
+        r"(?:[_\-\s]*\d+)?(?:$|[_\-\s])",
+        lowered,
+    ):
         return True
     if re.search(r"(?:^|[_\-\s])(?:hh|jobix)(?:$|[_\-\s])", lowered):
         return True
@@ -442,8 +805,12 @@ class ParserConfig:
     semantic_scholar_api_key: str = ""
 
     @classmethod
-    def from_env(cls) -> "ParserConfig":
-        key = (os.environ.get("YANDEX_SEARCH_API_KEY") or os.environ.get("YANDEX_API_KEY") or "").strip()
+    def from_env(cls) -> ParserConfig:
+        key = (
+            os.environ.get("YANDEX_SEARCH_API_KEY")
+            or os.environ.get("YANDEX_API_KEY")
+            or ""
+        ).strip()
         folder = os.environ.get("YANDEX_FOLDER_ID", "").strip()
         return cls(
             http_timeout=_env_float("LITERATURE_HTTP_TIMEOUT", 15.0),
@@ -457,12 +824,18 @@ class ParserConfig:
             deep_pdf_check=_env_bool("LITERATURE_DEEP_PDF_CHECK", True),
             english_fallback=_env_bool("LITERATURE_ENGLISH_FALLBACK", True),
             use_llm=_env_bool("LITERATURE_USE_LLM", True),
-            yandex_search_enabled=_env_bool("LITERATURE_YANDEX_SEARCH", False) and bool(key and folder),
+            yandex_search_enabled=_env_bool("LITERATURE_YANDEX_SEARCH", False)
+            and bool(key and folder),
             yandex_search_api_key=key,
             yandex_folder_id=folder,
             yandex_max_requests=max(0, _env_int("LITERATURE_YANDEX_MAX_REQUESTS", 4)),
-            semantic_scholar_enabled=os.environ.get("SCIENCE_SEMANTIC_SCHOLAR_ENABLED", "0").strip() == "1",
-            semantic_scholar_api_key=os.environ.get("SEMANTIC_SCHOLAR_API_KEY", "").strip(),
+            semantic_scholar_enabled=os.environ.get(
+                "SCIENCE_SEMANTIC_SCHOLAR_ENABLED", "0"
+            ).strip()
+            == "1",
+            semantic_scholar_api_key=os.environ.get(
+                "SEMANTIC_SCHOLAR_API_KEY", ""
+            ).strip(),
         )
 
 
@@ -495,14 +868,20 @@ def decode_body(body: bytes, content_type: str = "") -> str:
 
 
 class Http:
-    def __init__(self, config: ParserConfig, transport: httpx.AsyncBaseTransport | None = None) -> None:
+    def __init__(
+        self, config: ParserConfig, transport: httpx.AsyncBaseTransport | None = None
+    ) -> None:
         self.config = config
         options: dict[str, Any] = {
-            "timeout": httpx.Timeout(config.http_timeout, connect=min(10.0, config.http_timeout)),
+            "timeout": httpx.Timeout(
+                config.http_timeout, connect=min(10.0, config.http_timeout)
+            ),
             "follow_redirects": True,
             "event_hooks": {"request": [self.check_request]},
             "headers": {"Accept-Language": "ru-RU,ru;q=0.9,en;q=0.7"},
-            "limits": httpx.Limits(max_connections=config.max_connections, max_keepalive_connections=12),
+            "limits": httpx.Limits(
+                max_connections=config.max_connections, max_keepalive_connections=12
+            ),
         }
         if transport is not None:
             options["transport"] = transport
@@ -514,13 +893,28 @@ class Http:
 
     async def check_request(self, request: httpx.Request) -> None:
         url = request.url
-        provider_hosts = {urlsplit(endpoint).hostname for endpoint in (
-            OPENALEX_WORKS, CROSSREF_WORKS, SEMANTIC_SCHOLAR_SEARCH, YANDEX_WEB_SEARCH,
-        )}
-        academic_domains = (*EDU_DOMAINS, *EBS_DOMAINS, *TRUSTED_ARTICLE_DOMAINS, "arxiv.org")
+        provider_hosts = {
+            urlsplit(endpoint).hostname
+            for endpoint in (
+                OPENALEX_WORKS,
+                CROSSREF_WORKS,
+                SEMANTIC_SCHOLAR_SEARCH,
+                YANDEX_WEB_SEARCH,
+            )
+        }
+        academic_domains = (
+            *EDU_DOMAINS,
+            *EBS_DOMAINS,
+            *TRUSTED_ARTICLE_DOMAINS,
+            "arxiv.org",
+        )
         host = url.host
-        if (url.scheme != "https" or url.port not in {None, 443} or url.userinfo
-                or not (host in provider_hosts or domain_in(host, academic_domains))):
+        if (
+            url.scheme != "https"
+            or url.port not in {None, 443}
+            or url.userinfo
+            or not (host in provider_hosts or domain_in(host, academic_domains))
+        ):
             raise SourceUnavailable("Адрес вне списка академических источников.")
         if host != urlsplit(YANDEX_WEB_SEARCH).hostname:
             request.headers.pop("Authorization", None)
@@ -537,83 +931,147 @@ class Http:
         return self._hosts[host]
 
     def _headers(self, api: bool, extra: dict[str, str] | None) -> dict[str, str]:
-        contact = f"; mailto:{self.config.contact_email}" if api and self.config.contact_email else ""
+        contact = (
+            f"; mailto:{self.config.contact_email}"
+            if api and self.config.contact_email
+            else ""
+        )
         agent = f"rpd-generator-literature/1.0 (+https://github.com/Kityra/rpd-generator{contact})"
         return {"User-Agent": agent, **(extra or {})}
 
     def _delay(self, attempt: int, retry_after: str | None = None) -> float:
         if retry_after and retry_after.strip().isdigit():
             return min(float(retry_after.strip()), self.config.max_backoff)
-        return min(0.6 * (2 ** attempt) + random.uniform(0, 0.4), self.config.max_backoff)
+        return min(0.6 * (2**attempt) + random.uniform(0, 0.4), self.config.max_backoff)
 
-    async def request(self, method: str, url: str, *, api: bool = False, retries: int | None = None,
-                      headers: dict[str, str] | None = None, **kwargs: Any) -> httpx.Response:
+    async def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        api: bool = False,
+        retries: int | None = None,
+        headers: dict[str, str] | None = None,
+        **kwargs: Any,
+    ) -> httpx.Response:
         attempts = (self.config.retries if retries is None else retries) + 1
         for attempt in range(attempts):
             try:
                 async with self._semaphore(url):
-                    response = await self.client.request(method, url, headers=self._headers(api, headers), **kwargs)
-            except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError):
+                    response = await self.client.request(
+                        method, url, headers=self._headers(api, headers), **kwargs
+                    )
+            except (
+                httpx.TimeoutException,
+                httpx.NetworkError,
+                httpx.RemoteProtocolError,
+            ):
                 if attempt + 1 >= attempts:
                     raise
                 await asyncio.sleep(self._delay(attempt))
                 continue
             if response.status_code in RETRY_STATUSES and attempt + 1 < attempts:
-                await asyncio.sleep(self._delay(attempt, response.headers.get("Retry-After")))
+                await asyncio.sleep(
+                    self._delay(attempt, response.headers.get("Retry-After"))
+                )
                 continue
             return response
         raise SourceUnavailable(f"{url}: исчерпаны попытки")
 
     def _cache_key(self, *parts: Any) -> str:
-        return hashlib.sha256(json.dumps(parts, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
+        return hashlib.sha256(
+            json.dumps(parts, ensure_ascii=False, sort_keys=True, default=str).encode()
+        ).hexdigest()
 
-    async def get_json(self, url: str, *, params: dict[str, Any] | None = None, api: bool = True,
-                       headers: dict[str, str] | None = None) -> Any:
+    async def get_json(
+        self,
+        url: str,
+        *,
+        params: dict[str, Any] | None = None,
+        api: bool = True,
+        headers: dict[str, str] | None = None,
+    ) -> Any:
         key = self._cache_key("GET", url, params)
         if key not in self._cache:
-            response = await self.request("GET", url, params=params, api=api, headers=headers)
+            response = await self.request(
+                "GET", url, params=params, api=api, headers=headers
+            )
             response.raise_for_status()
             self._cache[key] = response.json()
         return self._cache[key]
 
-    async def post_json(self, url: str, payload: Any, *, api: bool = False,
-                        headers: dict[str, str] | None = None) -> Any:
+    async def post_json(
+        self,
+        url: str,
+        payload: Any,
+        *,
+        api: bool = False,
+        headers: dict[str, str] | None = None,
+    ) -> Any:
         key = self._cache_key("POST", url, payload)
         if key not in self._cache:
-            response = await self.request("POST", url, json=payload, api=api, headers=headers)
+            response = await self.request(
+                "POST", url, json=payload, api=api, headers=headers
+            )
             response.raise_for_status()
             self._cache[key] = response.json()
         return self._cache[key]
 
-    async def get_text(self, url: str, *, api: bool = False, headers: dict[str, str] | None = None) -> str:
+    async def get_text(
+        self, url: str, *, api: bool = False, headers: dict[str, str] | None = None
+    ) -> str:
         key = self._cache_key("TEXT", url)
         if key not in self._cache:
             response = await self.request("GET", url, api=api, headers=headers)
             response.raise_for_status()
-            self._cache[key] = decode_body(response.content, response.headers.get("content-type", ""))
+            self._cache[key] = decode_body(
+                response.content, response.headers.get("content-type", "")
+            )
         return self._cache[key]
 
-    async def fetch_bytes(self, url: str, *, limit: int, headers: dict[str, str] | None = None,
-                          retries: int | None = None) -> Fetched:
+    async def fetch_bytes(
+        self,
+        url: str,
+        *,
+        limit: int,
+        headers: dict[str, str] | None = None,
+        retries: int | None = None,
+    ) -> Fetched:
         attempts = (self.config.retries if retries is None else retries) + 1
         for attempt in range(attempts):
             retry_after = None
             try:
-                async with self._semaphore(url):
-                    async with self.client.stream("GET", url, headers=self._headers(False, headers)) as response:
-                        if response.status_code in RETRY_STATUSES and attempt + 1 < attempts:
-                            retry_after = response.headers.get("Retry-After") or ""
-                        else:
-                            body = bytearray()
-                            truncated = False
-                            async for chunk in response.aiter_bytes():
-                                body.extend(chunk)
-                                if len(body) >= limit:
-                                    truncated = True
-                                    break
-                            return Fetched(response.status_code, response.headers, bytes(body[:limit]),
-                                           str(response.url), truncated)
-            except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError):
+                async with (
+                    self._semaphore(url),
+                    self.client.stream(
+                        "GET", url, headers=self._headers(False, headers)
+                    ) as response,
+                ):
+                    if (
+                        response.status_code in RETRY_STATUSES
+                        and attempt + 1 < attempts
+                    ):
+                        retry_after = response.headers.get("Retry-After") or ""
+                    else:
+                        body = bytearray()
+                        truncated = False
+                        async for chunk in response.aiter_bytes():
+                            body.extend(chunk)
+                            if len(body) >= limit:
+                                truncated = True
+                                break
+                        return Fetched(
+                            response.status_code,
+                            response.headers,
+                            bytes(body[:limit]),
+                            str(response.url),
+                            truncated,
+                        )
+            except (
+                httpx.TimeoutException,
+                httpx.NetworkError,
+                httpx.RemoteProtocolError,
+            ):
                 if attempt + 1 >= attempts:
                     raise
             await asyncio.sleep(self._delay(attempt, retry_after))
@@ -663,7 +1121,13 @@ class PdfValidator:
         if head is not None:
             if head.status_code in {404, 410}:
                 return PdfCheck(False, url, f"HTTP {head.status_code}")
-            if head.status_code >= 400 and head.status_code not in {400, 403, 405, 406, 501}:
+            if head.status_code >= 400 and head.status_code not in {
+                400,
+                403,
+                405,
+                406,
+                501,
+            }:
                 return PdfCheck(False, url, f"HTTP {head.status_code}")
             # Размер и сигнатуру проверяем по телу ответа: HEAD у многих серверов врёт.
         limit = self.config.max_pdf_bytes if full else PROBE_BYTES
@@ -671,7 +1135,9 @@ class PdfValidator:
         if not full:
             headers["Range"] = f"bytes=0-{PROBE_BYTES - 1}"
         try:
-            fetched = await self.http.fetch_bytes(url, limit=limit, headers=headers, retries=1)
+            fetched = await self.http.fetch_bytes(
+                url, limit=limit, headers=headers, retries=1
+            )
         except (httpx.HTTPError, SourceUnavailable) as error:
             return PdfCheck(False, url, f"нет ответа ({type(error).__name__})")
         if fetched.status not in {200, 206}:
@@ -679,9 +1145,16 @@ class PdfValidator:
         content_type = fetched.headers.get("content-type", "").lower()
         start = fetched.body[:1024].lstrip(b"\xef\xbb\xbf \t\r\n\x00")
         if not start.startswith(b"%PDF-"):
-            looks_html = "html" in content_type or b"<html" in fetched.body[:2048].lower() or \
-                b"<!doctype" in fetched.body[:2048].lower()
-            return PdfCheck(False, url, "HTML-страница вместо PDF" if looks_html else "файл не является PDF")
+            looks_html = (
+                "html" in content_type
+                or b"<html" in fetched.body[:2048].lower()
+                or b"<!doctype" in fetched.body[:2048].lower()
+            )
+            return PdfCheck(
+                False,
+                url,
+                "HTML-страница вместо PDF" if looks_html else "файл не является PDF",
+            )
         total = None
         if fetched.status == 206:
             total = _content_range_total(fetched.headers.get("content-range", ""))
@@ -694,7 +1167,10 @@ class PdfValidator:
         size = total if total is not None else len(fetched.body)
         if size < MIN_PDF_BYTES:
             return PdfCheck(False, url, f"PDF слишком мал ({size} байт)")
-        fingerprint = hashlib.sha256(fetched.body[:FINGERPRINT_BYTES]).hexdigest()[:32] + f":{size}"
+        fingerprint = (
+            hashlib.sha256(fetched.body[:FINGERPRINT_BYTES]).hexdigest()[:32]
+            + f":{size}"
+        )
         content = fetched.body if full and not fetched.truncated else None
         return PdfCheck(True, url, "", fetched.final_url, size, fingerprint, content)
 
@@ -725,10 +1201,23 @@ _GRIF = re.compile(
     r"методическ\w+\s+совет\w*)",
     re.IGNORECASE | re.DOTALL,
 )
-_AUTHOR_INITIALS = re.compile(r"\b([А-ЯЁ]\.\s?(?:[А-ЯЁ]\.\s?)?[А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?)")
-_AUTHOR_SURNAME_FIRST = re.compile(r"\b([А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?,?\s[А-ЯЁ]\.\s?(?:[А-ЯЁ]\.)?)")
-_YEAR_CONTEXT = re.compile(r"(?:©|\(c\)|\bгод\b|\bг\.|,)\s*((?:19[5-9]|20[0-4])\d)\b|\b((?:19[5-9]|20[0-4])\d)\s*г\.")
-_NON_AUTHORS = {"москва", "санкт-петербург", "новосибирск", "россия", "издательство", "кафедра"}
+_AUTHOR_INITIALS = re.compile(
+    r"\b([А-ЯЁ]\.\s?(?:[А-ЯЁ]\.\s?)?[А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?)"
+)
+_AUTHOR_SURNAME_FIRST = re.compile(
+    r"\b([А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?,?\s[А-ЯЁ]\.\s?(?:[А-ЯЁ]\.)?)"
+)
+_YEAR_CONTEXT = re.compile(
+    r"(?:©|\(c\)|\bгод\b|\bг\.|,)\s*((?:19[5-9]|20[0-4])\d)\b|\b((?:19[5-9]|20[0-4])\d)\s*г\."
+)
+_NON_AUTHORS = {
+    "москва",
+    "санкт-петербург",
+    "новосибирск",
+    "россия",
+    "издательство",
+    "кафедра",
+}
 
 
 def detect_publisher(text: str) -> str:
@@ -741,10 +1230,16 @@ def detect_publisher(text: str) -> str:
 
 def kind_label(text: str) -> str:
     lowered = normalise(text)
-    for marker, label in (("учебное пособие", "Учебное пособие"), ("учебник", "Учебник"),
-                          ("курс лекций", "Курс лекций"), ("конспект лекций", "Курс лекций"),
-                          ("монография", "Монография"), ("сборник задач", "Задачник"),
-                          ("практикум", "Практикум"), ("методические указания", "Методическое пособие")):
+    for marker, label in (
+        ("учебное пособие", "Учебное пособие"),
+        ("учебник", "Учебник"),
+        ("курс лекций", "Курс лекций"),
+        ("конспект лекций", "Курс лекций"),
+        ("монография", "Монография"),
+        ("сборник задач", "Задачник"),
+        ("практикум", "Практикум"),
+        ("методические указания", "Методическое пособие"),
+    ):
         if marker in lowered:
             return label
     return ""
@@ -799,10 +1294,17 @@ def pdf_front_text(content: bytes, pages: int = 5) -> tuple[str, dict[str, str]]
     """Текст первых страниц PDF и метаданные /Title, /Author (pypdf)."""
     try:
         from pypdf import PdfReader
+
         reader = PdfReader(BytesIO(content))
         metadata = reader.metadata or {}
-        info = {"title": clean(getattr(metadata, "title", "") or metadata.get("/Title", "") or ""),
-                "author": clean(getattr(metadata, "author", "") or metadata.get("/Author", "") or "")}
+        info = {
+            "title": clean(
+                getattr(metadata, "title", "") or metadata.get("/Title", "") or ""
+            ),
+            "author": clean(
+                getattr(metadata, "author", "") or metadata.get("/Author", "") or ""
+            ),
+        }
         chunks = []
         for index in range(min(pages, len(reader.pages))):
             chunks.append(reader.pages[index].extract_text() or "")
@@ -811,8 +1313,40 @@ def pdf_front_text(content: bytes, pages: int = 5) -> tuple[str, dict[str, str]]
         return "", {}
 
 
-_VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
-_BLOCK = {"p", "div", "li", "tr", "td", "h1", "h2", "h3", "h4", "h5", "section", "article", "dd", "dt", "ul", "ol"}
+_VOID = {
+    "area",
+    "base",
+    "br",
+    "col",
+    "embed",
+    "hr",
+    "img",
+    "input",
+    "link",
+    "meta",
+    "param",
+    "source",
+    "track",
+    "wbr",
+}
+_BLOCK = {
+    "p",
+    "div",
+    "li",
+    "tr",
+    "td",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "section",
+    "article",
+    "dd",
+    "dt",
+    "ul",
+    "ol",
+}
 
 
 @dataclass
@@ -834,7 +1368,9 @@ class Page:
         return ""
 
     def all(self, name: str) -> list[str]:
-        return [clean(value) for value in self.meta.get(name.lower(), []) if clean(value)]
+        return [
+            clean(value) for value in self.meta.get(name.lower(), []) if clean(value)
+        ]
 
 
 class _PageParser(HTMLParser):
@@ -865,13 +1401,26 @@ class _PageParser(HTMLParser):
         if self._skip:
             return
         if tag == "meta":
-            key = (values.get("name") or values.get("property") or values.get("itemprop") or "").strip().lower()
+            key = (
+                (
+                    values.get("name")
+                    or values.get("property")
+                    or values.get("itemprop")
+                    or ""
+                )
+                .strip()
+                .lower()
+            )
             if key and values.get("content"):
                 self.meta.setdefault(key, []).append(values["content"])
             return
         if tag in {"script", "style", "noscript", "template"}:
             self._skip = tag
-            self._script = [] if tag == "script" and "ld+json" in values.get("type", "").lower() else None
+            self._script = (
+                []
+                if tag == "script" and "ld+json" in values.get("type", "").lower()
+                else None
+            )
             return
         if tag in _VOID:
             if tag == "br":
@@ -963,8 +1512,16 @@ def parse_html(text: str, base_url: str = "") -> Page:
         parser.items.append((clean(" ".join(parts)), links))
     raw = "".join(parser.text_parts)
     lines = [clean(line) for line in raw.splitlines()]
-    return Page(parser.meta, clean(" ".join(parser.title_parts)), clean(" ".join(parser.h1_parts)),
-                "\n".join(line for line in lines if line), parser.labels, parser.links, parser.items, parser.jsonld)
+    return Page(
+        parser.meta,
+        clean(" ".join(parser.title_parts)),
+        clean(" ".join(parser.h1_parts)),
+        "\n".join(line for line in lines if line),
+        parser.labels,
+        parser.links,
+        parser.items,
+        parser.jsonld,
+    )
 
 
 def jsonld_objects(page: Page, kinds: set[str]) -> list[dict]:
@@ -996,7 +1553,9 @@ class TermEntry:
     broad_en: tuple[str, ...] = ()
 
     def matches(self, text_stems: frozenset[str]) -> bool:
-        return any(set(phrase_stems(trigger)) <= text_stems for trigger in self.triggers)
+        return any(
+            set(phrase_stems(trigger)) <= text_stems for trigger in self.triggers
+        )
 
 
 _RL_BROAD = (("обучение с подкреплением",), ("reinforcement learning",))
@@ -1011,130 +1570,458 @@ _DM_BROAD = (("дискретная математика", "алгоритмы")
 _AL_BROAD = (("алгоритмы и структуры данных",), ("algorithms and data structures",))
 
 TERMS: tuple[TermEntry, ...] = (
-    TermEntry(("временных различий", "временных разностей", "td-обучение", "temporal difference", "td learning"),
-              ("метод временных различий", "метод временных разностей", "TD-обучение", "Q-обучение", "SARSA",
-               "темпоральных различий"),
-              ("temporal difference learning", "TD learning", "Q-learning", "SARSA"), *_RL_BROAD),
-    TermEntry(("обучение с подкреплением", "reinforcement learning", "марковский процесс принятия решений"),
-              ("обучение с подкреплением", "марковский процесс принятия решений", "Q-обучение", "градиент стратегии"),
-              ("reinforcement learning", "Markov decision process", "policy gradient"), *_ML_BROAD),
-    TermEntry(("q-обучение", "q-learning", "sarsa", "deep q-network"),
-              ("Q-обучение", "глубокая Q-сеть"), ("Q-learning", "deep Q-network"), *_RL_BROAD),
-    TermEntry(("кривые второго порядка", "коники", "конические сечения"),
-              ("кривые второго порядка", "эллипс гипербола парабола", "канонические уравнения кривых второго порядка",
-               "конические сечения"), ("conic sections", "quadratic curves"), *_AG_BROAD),
-    TermEntry(("поверхности второго порядка", "квадрики"),
-              ("поверхности второго порядка", "эллипсоид гиперболоид параболоид", "квадрики"),
-              ("quadric surfaces",), *_AG_BROAD),
-    TermEntry(("прямая и плоскость", "прямые и плоскости", "уравнение плоскости", "уравнение прямой"),
-              ("уравнения прямой и плоскости", "прямая и плоскость в пространстве"),
-              ("lines and planes in space",), *_AG_BROAD),
-    TermEntry(("векторная алгебра", "скалярное произведение", "векторное произведение", "смешанное произведение"),
-              ("векторная алгебра", "скалярное и векторное произведение векторов"), ("vector algebra",), *_AG_BROAD),
-    TermEntry(("матрицы", "определители", "определитель", "ранг матрицы", "обратная матрица"),
-              ("матрицы и определители", "ранг матрицы", "обратная матрица"), ("matrices and determinants",),
-              *_LA_BROAD),
-    TermEntry(("собственные значения", "собственные векторы", "собственных значений", "собственных векторов"),
-              ("собственные значения и собственные векторы", "характеристический многочлен", "спектральное разложение"),
-              ("eigenvalues and eigenvectors", "spectral decomposition"), *_LA_BROAD),
-    TermEntry(("системы линейных уравнений", "системы линейных алгебраических уравнений", "метод гаусса"),
-              ("системы линейных алгебраических уравнений", "метод Гаусса", "правило Крамера"),
-              ("systems of linear equations", "Gaussian elimination"), *_LA_BROAD),
-    TermEntry(("линейные пространства", "векторные пространства", "линейные операторы", "линейные отображения"),
-              ("линейные пространства", "линейные операторы", "базис и размерность"),
-              ("vector spaces", "linear operators"), *_LA_BROAD),
-    TermEntry(("квадратичные формы",), ("квадратичные формы", "приведение квадратичной формы к каноническому виду"),
-              ("quadratic forms",), *_LA_BROAD),
-    TermEntry(("линейная регрессия", "метод наименьших квадратов", "регрессионный анализ"),
-              ("линейная регрессия", "метод наименьших квадратов", "гребневая регрессия"),
-              ("linear regression", "least squares", "ridge regression"), *_ML_BROAD),
-    TermEntry(("логистическая регрессия", "линейные классификаторы"),
-              ("логистическая регрессия", "линейные классификаторы"), ("logistic regression", "linear classifiers"),
-              *_ML_BROAD),
-    TermEntry(("градиентный спуск", "градиентного спуска", "методы оптимизации", "стохастический градиент"),
-              ("градиентный спуск", "стохастический градиентный спуск", "методы оптимизации"),
-              ("gradient descent", "stochastic gradient descent"), *_ML_BROAD),
-    TermEntry(("нейронные сети", "нейронных сетей", "персептрон", "обратного распространения", "нейросети"),
-              ("искусственные нейронные сети", "многослойный персептрон", "метод обратного распространения ошибки"),
-              ("artificial neural networks", "backpropagation", "multilayer perceptron"), *_DL_BROAD),
-    TermEntry(("сверточные нейронные сети", "сверточных нейронных сетей", "сверточные сети"),
-              ("сверточные нейронные сети", "распознавание изображений"), ("convolutional neural networks",),
-              *_DL_BROAD),
-    TermEntry(("рекуррентные нейронные сети", "рекуррентных нейронных сетей", "lstm"),
-              ("рекуррентные нейронные сети", "LSTM"), ("recurrent neural networks", "LSTM"), *_DL_BROAD),
-    TermEntry(("трансформер", "трансформеры", "механизм внимания", "transformer", "attention mechanism"),
-              ("архитектура трансформер", "механизм внимания"), ("transformer architecture", "attention mechanism"),
-              *_DL_BROAD),
-    TermEntry(("деревья решений", "случайный лес", "градиентный бустинг", "бустинг", "ансамбли моделей"),
-              ("деревья решений", "случайный лес", "градиентный бустинг", "ансамбли моделей"),
-              ("decision trees", "random forest", "gradient boosting"), *_ML_BROAD),
-    TermEntry(("опорных векторов", "svm", "ядерные методы"),
-              ("метод опорных векторов", "ядерные методы"), ("support vector machine", "kernel methods"), *_ML_BROAD),
-    TermEntry(("кластеризация", "кластерный анализ", "k-средних", "кластеризации"),
-              ("кластеризация", "кластерный анализ", "метод k-средних"), ("clustering", "k-means"), *_ML_BROAD),
-    TermEntry(("снижение размерности", "понижение размерности", "главных компонент", "pca"),
-              ("метод главных компонент", "снижение размерности"),
-              ("principal component analysis", "dimensionality reduction"), *_ML_BROAD),
-    TermEntry(("байесовские", "байесовский", "наивный байес", "байесовского"),
-              ("байесовский вывод", "наивный байесовский классификатор"), ("Bayesian inference", "naive Bayes"),
-              *_ML_BROAD),
-    TermEntry(("переобучение", "кросс-валидация", "перекрестная проверка", "регуляризация", "оценка качества моделей"),
-              ("переобучение", "кросс-валидация", "регуляризация моделей"),
-              ("overfitting", "cross-validation", "regularization"), *_ML_BROAD),
-    TermEntry(("обработка естественного языка", "nlp", "векторные представления слов", "эмбеддинги",
-               "языковые модели"),
-              ("обработка естественного языка", "векторные представления слов", "языковые модели"),
-              ("natural language processing", "word embeddings", "language models"), *_ML_BROAD),
-    TermEntry(("компьютерное зрение", "распознавание изображений", "обнаружение объектов"),
-              ("компьютерное зрение", "распознавание изображений", "обнаружение объектов"),
-              ("computer vision", "object detection", "image recognition"), *_DL_BROAD),
-    TermEntry(("марковские цепи", "цепи маркова", "марковских цепей", "марковские процессы"),
-              ("цепи Маркова", "марковские процессы"), ("Markov chains",), *_PR_BROAD),
-    TermEntry(("случайные величины", "законы распределения", "функция распределения", "случайных величин"),
-              ("случайные величины", "законы распределения случайных величин"),
-              ("random variables", "probability distributions"), *_PR_BROAD),
-    TermEntry(("проверка гипотез", "статистических гипотез", "критерий согласия", "доверительные интервалы"),
-              ("проверка статистических гипотез", "критерии согласия", "доверительные интервалы"),
-              ("statistical hypothesis testing", "confidence intervals"), *_ST_BROAD),
-    TermEntry(("предел функции", "пределы", "производная", "дифференцирование", "непрерывность"),
-              ("предел функции", "производная и дифференциал"), ("limits and derivatives",), *_MA_BROAD),
-    TermEntry(("интеграл", "интегралы", "интегрирование", "интегральное исчисление"),
-              ("определённый интеграл", "неопределённый интеграл"), ("integral calculus",), *_MA_BROAD),
-    TermEntry(("числовые ряды", "степенные ряды", "ряды фурье", "функциональные ряды"),
-              ("числовые ряды", "степенные ряды", "ряды Фурье"), ("series convergence", "Fourier series"),
-              *_MA_BROAD),
-    TermEntry(("теория графов", "графы", "кратчайшие пути", "обход графа", "алгоритмы на графах"),
-              ("теория графов", "алгоритмы на графах", "поиск кратчайших путей"),
-              ("graph theory", "graph algorithms", "shortest paths"), *_DM_BROAD),
-    TermEntry(("сортировка", "алгоритмы сортировки", "сложность алгоритмов", "асимптотическая сложность"),
-              ("алгоритмы сортировки", "вычислительная сложность алгоритмов"),
-              ("sorting algorithms", "computational complexity"), *_AL_BROAD),
-    TermEntry(("динамическое программирование",), ("динамическое программирование",), ("dynamic programming",),
-              *_AL_BROAD),
-    TermEntry(("реляционная модель", "нормализация", "sql", "реляционные базы данных", "транзакции"),
-              ("реляционные базы данных", "нормализация отношений", "язык SQL"),
-              ("relational databases", "database normalization", "SQL"), ("базы данных",), ("databases",)),
-    TermEntry(("компиляторы", "синтаксический анализ", "формальные грамматики", "лексический анализ"),
-              ("компиляторы", "синтаксический анализ", "формальные грамматики"),
-              ("compilers", "parsing", "formal grammars"), ("теория формальных языков",), ("formal languages",)),
-    TermEntry(("операционные системы", "процессы и потоки", "управление памятью", "планирование процессов"),
-              ("операционные системы", "процессы и потоки", "управление памятью"),
-              ("operating systems", "process scheduling", "memory management"), ("операционные системы",),
-              ("operating systems",)),
-    TermEntry(("объектно-ориентированное программирование", "ооп", "наследование", "полиморфизм"),
-              ("объектно-ориентированное программирование", "наследование и полиморфизм"),
-              ("object-oriented programming",), ("программирование",), ("programming",)),
-    TermEntry(("анализ данных", "разведочный анализ", "визуализация данных", "интеллектуальный анализ данных"),
-              ("интеллектуальный анализ данных", "разведочный анализ данных"),
-              ("data mining", "exploratory data analysis"), *_ML_BROAD),
+    TermEntry(
+        (
+            "временных различий",
+            "временных разностей",
+            "td-обучение",
+            "temporal difference",
+            "td learning",
+        ),
+        (
+            "метод временных различий",
+            "метод временных разностей",
+            "TD-обучение",
+            "Q-обучение",
+            "SARSA",
+            "темпоральных различий",
+        ),
+        ("temporal difference learning", "TD learning", "Q-learning", "SARSA"),
+        *_RL_BROAD,
+    ),
+    TermEntry(
+        (
+            "обучение с подкреплением",
+            "reinforcement learning",
+            "марковский процесс принятия решений",
+        ),
+        (
+            "обучение с подкреплением",
+            "марковский процесс принятия решений",
+            "Q-обучение",
+            "градиент стратегии",
+        ),
+        ("reinforcement learning", "Markov decision process", "policy gradient"),
+        *_ML_BROAD,
+    ),
+    TermEntry(
+        ("q-обучение", "q-learning", "sarsa", "deep q-network"),
+        ("Q-обучение", "глубокая Q-сеть"),
+        ("Q-learning", "deep Q-network"),
+        *_RL_BROAD,
+    ),
+    TermEntry(
+        ("кривые второго порядка", "коники", "конические сечения"),
+        (
+            "кривые второго порядка",
+            "эллипс гипербола парабола",
+            "канонические уравнения кривых второго порядка",
+            "конические сечения",
+        ),
+        ("conic sections", "quadratic curves"),
+        *_AG_BROAD,
+    ),
+    TermEntry(
+        ("поверхности второго порядка", "квадрики"),
+        ("поверхности второго порядка", "эллипсоид гиперболоид параболоид", "квадрики"),
+        ("quadric surfaces",),
+        *_AG_BROAD,
+    ),
+    TermEntry(
+        (
+            "прямая и плоскость",
+            "прямые и плоскости",
+            "уравнение плоскости",
+            "уравнение прямой",
+        ),
+        ("уравнения прямой и плоскости", "прямая и плоскость в пространстве"),
+        ("lines and planes in space",),
+        *_AG_BROAD,
+    ),
+    TermEntry(
+        (
+            "векторная алгебра",
+            "скалярное произведение",
+            "векторное произведение",
+            "смешанное произведение",
+        ),
+        ("векторная алгебра", "скалярное и векторное произведение векторов"),
+        ("vector algebra",),
+        *_AG_BROAD,
+    ),
+    TermEntry(
+        ("матрицы", "определители", "определитель", "ранг матрицы", "обратная матрица"),
+        ("матрицы и определители", "ранг матрицы", "обратная матрица"),
+        ("matrices and determinants",),
+        *_LA_BROAD,
+    ),
+    TermEntry(
+        (
+            "собственные значения",
+            "собственные векторы",
+            "собственных значений",
+            "собственных векторов",
+        ),
+        (
+            "собственные значения и собственные векторы",
+            "характеристический многочлен",
+            "спектральное разложение",
+        ),
+        ("eigenvalues and eigenvectors", "spectral decomposition"),
+        *_LA_BROAD,
+    ),
+    TermEntry(
+        (
+            "системы линейных уравнений",
+            "системы линейных алгебраических уравнений",
+            "метод гаусса",
+        ),
+        (
+            "системы линейных алгебраических уравнений",
+            "метод Гаусса",
+            "правило Крамера",
+        ),
+        ("systems of linear equations", "Gaussian elimination"),
+        *_LA_BROAD,
+    ),
+    TermEntry(
+        (
+            "линейные пространства",
+            "векторные пространства",
+            "линейные операторы",
+            "линейные отображения",
+        ),
+        ("линейные пространства", "линейные операторы", "базис и размерность"),
+        ("vector spaces", "linear operators"),
+        *_LA_BROAD,
+    ),
+    TermEntry(
+        ("квадратичные формы",),
+        ("квадратичные формы", "приведение квадратичной формы к каноническому виду"),
+        ("quadratic forms",),
+        *_LA_BROAD,
+    ),
+    TermEntry(
+        ("линейная регрессия", "метод наименьших квадратов", "регрессионный анализ"),
+        ("линейная регрессия", "метод наименьших квадратов", "гребневая регрессия"),
+        ("linear regression", "least squares", "ridge regression"),
+        *_ML_BROAD,
+    ),
+    TermEntry(
+        ("логистическая регрессия", "линейные классификаторы"),
+        ("логистическая регрессия", "линейные классификаторы"),
+        ("logistic regression", "linear classifiers"),
+        *_ML_BROAD,
+    ),
+    TermEntry(
+        (
+            "градиентный спуск",
+            "градиентного спуска",
+            "методы оптимизации",
+            "стохастический градиент",
+        ),
+        ("градиентный спуск", "стохастический градиентный спуск", "методы оптимизации"),
+        ("gradient descent", "stochastic gradient descent"),
+        *_ML_BROAD,
+    ),
+    TermEntry(
+        (
+            "нейронные сети",
+            "нейронных сетей",
+            "персептрон",
+            "обратного распространения",
+            "нейросети",
+        ),
+        (
+            "искусственные нейронные сети",
+            "многослойный персептрон",
+            "метод обратного распространения ошибки",
+        ),
+        ("artificial neural networks", "backpropagation", "multilayer perceptron"),
+        *_DL_BROAD,
+    ),
+    TermEntry(
+        ("сверточные нейронные сети", "сверточных нейронных сетей", "сверточные сети"),
+        ("сверточные нейронные сети", "распознавание изображений"),
+        ("convolutional neural networks",),
+        *_DL_BROAD,
+    ),
+    TermEntry(
+        ("рекуррентные нейронные сети", "рекуррентных нейронных сетей", "lstm"),
+        ("рекуррентные нейронные сети", "LSTM"),
+        ("recurrent neural networks", "LSTM"),
+        *_DL_BROAD,
+    ),
+    TermEntry(
+        (
+            "трансформер",
+            "трансформеры",
+            "механизм внимания",
+            "transformer",
+            "attention mechanism",
+        ),
+        ("архитектура трансформер", "механизм внимания"),
+        ("transformer architecture", "attention mechanism"),
+        *_DL_BROAD,
+    ),
+    TermEntry(
+        (
+            "деревья решений",
+            "случайный лес",
+            "градиентный бустинг",
+            "бустинг",
+            "ансамбли моделей",
+        ),
+        ("деревья решений", "случайный лес", "градиентный бустинг", "ансамбли моделей"),
+        ("decision trees", "random forest", "gradient boosting"),
+        *_ML_BROAD,
+    ),
+    TermEntry(
+        ("опорных векторов", "svm", "ядерные методы"),
+        ("метод опорных векторов", "ядерные методы"),
+        ("support vector machine", "kernel methods"),
+        *_ML_BROAD,
+    ),
+    TermEntry(
+        ("кластеризация", "кластерный анализ", "k-средних", "кластеризации"),
+        ("кластеризация", "кластерный анализ", "метод k-средних"),
+        ("clustering", "k-means"),
+        *_ML_BROAD,
+    ),
+    TermEntry(
+        ("снижение размерности", "понижение размерности", "главных компонент", "pca"),
+        ("метод главных компонент", "снижение размерности"),
+        ("principal component analysis", "dimensionality reduction"),
+        *_ML_BROAD,
+    ),
+    TermEntry(
+        ("байесовские", "байесовский", "наивный байес", "байесовского"),
+        ("байесовский вывод", "наивный байесовский классификатор"),
+        ("Bayesian inference", "naive Bayes"),
+        *_ML_BROAD,
+    ),
+    TermEntry(
+        (
+            "переобучение",
+            "кросс-валидация",
+            "перекрестная проверка",
+            "регуляризация",
+            "оценка качества моделей",
+        ),
+        ("переобучение", "кросс-валидация", "регуляризация моделей"),
+        ("overfitting", "cross-validation", "regularization"),
+        *_ML_BROAD,
+    ),
+    TermEntry(
+        (
+            "обработка естественного языка",
+            "nlp",
+            "векторные представления слов",
+            "эмбеддинги",
+            "языковые модели",
+        ),
+        (
+            "обработка естественного языка",
+            "векторные представления слов",
+            "языковые модели",
+        ),
+        ("natural language processing", "word embeddings", "language models"),
+        *_ML_BROAD,
+    ),
+    TermEntry(
+        ("компьютерное зрение", "распознавание изображений", "обнаружение объектов"),
+        ("компьютерное зрение", "распознавание изображений", "обнаружение объектов"),
+        ("computer vision", "object detection", "image recognition"),
+        *_DL_BROAD,
+    ),
+    TermEntry(
+        ("марковские цепи", "цепи маркова", "марковских цепей", "марковские процессы"),
+        ("цепи Маркова", "марковские процессы"),
+        ("Markov chains",),
+        *_PR_BROAD,
+    ),
+    TermEntry(
+        (
+            "случайные величины",
+            "законы распределения",
+            "функция распределения",
+            "случайных величин",
+        ),
+        ("случайные величины", "законы распределения случайных величин"),
+        ("random variables", "probability distributions"),
+        *_PR_BROAD,
+    ),
+    TermEntry(
+        (
+            "проверка гипотез",
+            "статистических гипотез",
+            "критерий согласия",
+            "доверительные интервалы",
+        ),
+        (
+            "проверка статистических гипотез",
+            "критерии согласия",
+            "доверительные интервалы",
+        ),
+        ("statistical hypothesis testing", "confidence intervals"),
+        *_ST_BROAD,
+    ),
+    TermEntry(
+        (
+            "предел функции",
+            "пределы",
+            "производная",
+            "дифференцирование",
+            "непрерывность",
+        ),
+        ("предел функции", "производная и дифференциал"),
+        ("limits and derivatives",),
+        *_MA_BROAD,
+    ),
+    TermEntry(
+        ("интеграл", "интегралы", "интегрирование", "интегральное исчисление"),
+        ("определённый интеграл", "неопределённый интеграл"),
+        ("integral calculus",),
+        *_MA_BROAD,
+    ),
+    TermEntry(
+        ("числовые ряды", "степенные ряды", "ряды фурье", "функциональные ряды"),
+        ("числовые ряды", "степенные ряды", "ряды Фурье"),
+        ("series convergence", "Fourier series"),
+        *_MA_BROAD,
+    ),
+    TermEntry(
+        (
+            "теория графов",
+            "графы",
+            "кратчайшие пути",
+            "обход графа",
+            "алгоритмы на графах",
+        ),
+        ("теория графов", "алгоритмы на графах", "поиск кратчайших путей"),
+        ("graph theory", "graph algorithms", "shortest paths"),
+        *_DM_BROAD,
+    ),
+    TermEntry(
+        (
+            "сортировка",
+            "алгоритмы сортировки",
+            "сложность алгоритмов",
+            "асимптотическая сложность",
+        ),
+        ("алгоритмы сортировки", "вычислительная сложность алгоритмов"),
+        ("sorting algorithms", "computational complexity"),
+        *_AL_BROAD,
+    ),
+    TermEntry(
+        ("динамическое программирование",),
+        ("динамическое программирование",),
+        ("dynamic programming",),
+        *_AL_BROAD,
+    ),
+    TermEntry(
+        (
+            "реляционная модель",
+            "нормализация",
+            "sql",
+            "реляционные базы данных",
+            "транзакции",
+        ),
+        ("реляционные базы данных", "нормализация отношений", "язык SQL"),
+        ("relational databases", "database normalization", "SQL"),
+        ("базы данных",),
+        ("databases",),
+    ),
+    TermEntry(
+        (
+            "компиляторы",
+            "синтаксический анализ",
+            "формальные грамматики",
+            "лексический анализ",
+        ),
+        ("компиляторы", "синтаксический анализ", "формальные грамматики"),
+        ("compilers", "parsing", "formal grammars"),
+        ("теория формальных языков",),
+        ("formal languages",),
+    ),
+    TermEntry(
+        (
+            "операционные системы",
+            "процессы и потоки",
+            "управление памятью",
+            "планирование процессов",
+        ),
+        ("операционные системы", "процессы и потоки", "управление памятью"),
+        ("operating systems", "process scheduling", "memory management"),
+        ("операционные системы",),
+        ("operating systems",),
+    ),
+    TermEntry(
+        (
+            "объектно-ориентированное программирование",
+            "ооп",
+            "наследование",
+            "полиморфизм",
+        ),
+        ("объектно-ориентированное программирование", "наследование и полиморфизм"),
+        ("object-oriented programming",),
+        ("программирование",),
+        ("programming",),
+    ),
+    TermEntry(
+        (
+            "анализ данных",
+            "разведочный анализ",
+            "визуализация данных",
+            "интеллектуальный анализ данных",
+        ),
+        ("интеллектуальный анализ данных", "разведочный анализ данных"),
+        ("data mining", "exploratory data analysis"),
+        *_ML_BROAD,
+    ),
 )
 
-_IT_MARKERS = ("машинн", "нейрон", "данных", "программир", "информатик", "алгоритм", "подкреплен", "интеллект",
-               "компьютер", "сети", "операционн", "компилятор", "глубокое обучение", "learning", "data", "python",
-               "обработка", "зрение")
-_MATH_MARKERS = ("алгебр", "геометри", "математическ", "анализ", "дифференциальн", "интеграл", "вероятност",
-                 "статистик", "дискретн", "топологи", "теория чисел", "уравнени", "численные методы", "кривые",
-                 "поверхност", "матриц", "ряды", "логика", "математика")
+_IT_MARKERS = (
+    "машинн",
+    "нейрон",
+    "данных",
+    "программир",
+    "информатик",
+    "алгоритм",
+    "подкреплен",
+    "интеллект",
+    "компьютер",
+    "сети",
+    "операционн",
+    "компилятор",
+    "глубокое обучение",
+    "learning",
+    "data",
+    "python",
+    "обработка",
+    "зрение",
+)
+_MATH_MARKERS = (
+    "алгебр",
+    "геометри",
+    "математическ",
+    "анализ",
+    "дифференциальн",
+    "интеграл",
+    "вероятност",
+    "статистик",
+    "дискретн",
+    "топологи",
+    "теория чисел",
+    "уравнени",
+    "численные методы",
+    "кривые",
+    "поверхност",
+    "матриц",
+    "ряды",
+    "логика",
+    "математика",
+)
 
 
 def classify_area(topic: str, discipline: str) -> Literal["math", "it"]:
@@ -1155,7 +2042,9 @@ class CanonicalBook:
     triggers: tuple[str, ...]
 
     def matches(self, text_stems: frozenset[str]) -> bool:
-        return any(set(phrase_stems(trigger)) <= text_stems for trigger in self.triggers)
+        return any(
+            set(phrase_stems(trigger)) <= text_stems for trigger in self.triggers
+        )
 
     @property
     def surnames(self) -> str:
@@ -1163,69 +2052,270 @@ class CanonicalBook:
 
 
 CANONICAL_BOOKS: tuple[CanonicalBook, ...] = (
-    CanonicalBook("sutton-barto", ("Р. С. Саттон", "Э. Г. Барто"), "Обучение с подкреплением", "ДМК Пресс",
-                  ("обучение с подкреплением", "временных различий", "временных разностей", "q-обучение",
-                   "марковский процесс принятия решений", "reinforcement learning", "temporal difference")),
-    CanonicalBook("goodfellow", ("Я. Гудфеллоу", "И. Бенджио", "А. Курвилль"), "Глубокое обучение", "ДМК Пресс",
-                  ("глубокое обучение", "нейронные сети", "нейронных сетей", "сверточные нейронные сети",
-                   "рекуррентные нейронные сети", "обратного распространения", "deep learning")),
-    CanonicalBook("nikolenko", ("С. И. Николенко", "А. А. Кадурин", "Е. О. Архангельская"),
-                  "Глубокое обучение. Погружение в мир нейронных сетей", "Питер",
-                  ("глубокое обучение", "нейронные сети", "нейронных сетей", "сверточные нейронные сети")),
-    CanonicalBook("haykin", ("С. Хайкин",), "Нейронные сети: полный курс", "Вильямс",
-                  ("нейронные сети", "нейронных сетей", "персептрон", "обратного распространения")),
-    CanonicalBook("flach", ("П. Флах",), "Машинное обучение. Наука и искусство построения алгоритмов, "
-                  "которые извлекают знания из данных", "ДМК Пресс",
-                  ("машинное обучение", "деревья решений", "линейная регрессия", "кластеризация",
-                   "логистическая регрессия", "опорных векторов")),
-    CanonicalBook("james", ("Г. Джеймс", "Д. Уиттон", "Т. Хасти", "Р. Тибширани"),
-                  "Введение в статистическое обучение с примерами на языке R", "ДМК Пресс",
-                  ("статистическое обучение", "линейная регрессия", "кросс-валидация", "регуляризация",
-                   "деревья решений", "опорных векторов")),
-    CanonicalBook("cormen", ("Т. Кормен", "Ч. Лейзерсон", "Р. Ривест", "К. Штайн"), "Алгоритмы: построение и анализ",
-                  "Вильямс", ("алгоритмы", "сортировка", "теория графов", "кратчайшие пути",
-                              "динамическое программирование", "сложность алгоритмов", "структуры данных")),
-    CanonicalBook("knuth", ("Д. Кнут",), "Искусство программирования", "Вильямс",
-                  ("алгоритмы сортировки", "сортировка", "комбинаторные алгоритмы")),
-    CanonicalBook("ilyin-poznyak-ag", ("В. А. Ильин", "Э. Г. Позняк"), "Аналитическая геометрия", "Физматлит",
-                  ("аналитическая геометрия", "кривые второго порядка", "поверхности второго порядка",
-                   "прямая и плоскость", "векторная алгебра")),
-    CanonicalBook("ilyin-poznyak-la", ("В. А. Ильин", "Э. Г. Позняк"), "Линейная алгебра", "Физматлит",
-                  ("линейная алгебра", "матрицы", "определители", "линейные пространства", "собственные значения",
-                   "системы линейных уравнений", "квадратичные формы")),
-    CanonicalBook("beklemishev", ("Д. В. Беклемишев",), "Курс аналитической геометрии и линейной алгебры", "Физматлит",
-                  ("аналитическая геометрия", "линейная алгебра", "кривые второго порядка", "квадратичные формы")),
-    CanonicalBook("akopyan-zaslavsky", ("А. В. Акопян", "А. А. Заславский"), "Геометрические свойства кривых второго порядка",
-                  "МЦНМО", ("кривые второго порядка", "коники", "конические сечения")),
-    CanonicalBook("kostrikin", ("А. И. Кострикин",), "Введение в алгебру", "МЦНМО",
-                  ("алгебра", "линейная алгебра", "многочлены", "группы")),
-    CanonicalBook("vinberg", ("Э. Б. Винберг",), "Курс алгебры", "МЦНМО",
-                  ("алгебра", "линейная алгебра", "многочлены", "квадратичные формы")),
-    CanonicalBook("zorich", ("В. А. Зорич",), "Математический анализ", "МЦНМО",
-                  ("математический анализ", "предел функции", "производная", "интеграл", "числовые ряды")),
-    CanonicalBook("fichtenholz", ("Г. М. Фихтенгольц",), "Курс дифференциального и интегрального исчисления",
-                  "Физматлит", ("математический анализ", "интеграл", "производная", "числовые ряды")),
-    CanonicalBook("shiryaev", ("А. Н. Ширяев",), "Вероятность", "МЦНМО",
-                  ("теория вероятностей", "случайные величины", "марковские цепи", "предельные теоремы")),
-    CanonicalBook("gmurman", ("В. Е. Гмурман",), "Теория вероятностей и математическая статистика", "Юрайт",
-                  ("теория вероятностей", "математическая статистика", "случайные величины", "проверка гипотез")),
-    CanonicalBook("vereshchagin-shen", ("Н. К. Верещагин", "А. Шень"),
-                  "Лекции по математической логике и теории алгоритмов", "МЦНМО",
-                  ("математическая логика", "теория алгоритмов", "вычислимые функции")),
-    CanonicalBook("shen-programming", ("А. Шень",), "Программирование: теоремы и задачи", "МЦНМО",
-                  ("программирование", "алгоритмы", "сортировка", "рекурсия")),
-    CanonicalBook("aho", ("А. Ахо", "М. Лам", "Р. Сети", "Дж. Ульман"),
-                  "Компиляторы: принципы, технологии и инструментарий", "Вильямс",
-                  ("компиляторы", "синтаксический анализ", "лексический анализ", "формальные грамматики")),
-    CanonicalBook("tanenbaum-os", ("Э. Таненбаум", "Х. Бос"), "Современные операционные системы", "Питер",
-                  ("операционные системы", "процессы и потоки", "управление памятью")),
-    CanonicalBook("date", ("К. Дж. Дейт",), "Введение в системы баз данных", "Вильямс",
-                  ("базы данных", "реляционная модель", "sql", "нормализация", "транзакции")),
-    CanonicalBook("yablonsky", ("С. В. Яблонский",), "Введение в дискретную математику", "Высшая школа",
-                  ("дискретная математика", "теория графов", "булевы функции")),
-    CanonicalBook("gavrilov-sapozhenko", ("Г. П. Гаврилов", "А. А. Сапоженко"),
-                  "Задачи и упражнения по дискретной математике", "Физматлит",
-                  ("дискретная математика", "теория графов", "булевы функции")),
+    CanonicalBook(
+        "sutton-barto",
+        ("Р. С. Саттон", "Э. Г. Барто"),
+        "Обучение с подкреплением",
+        "ДМК Пресс",
+        (
+            "обучение с подкреплением",
+            "временных различий",
+            "временных разностей",
+            "q-обучение",
+            "марковский процесс принятия решений",
+            "reinforcement learning",
+            "temporal difference",
+        ),
+    ),
+    CanonicalBook(
+        "goodfellow",
+        ("Я. Гудфеллоу", "И. Бенджио", "А. Курвилль"),
+        "Глубокое обучение",
+        "ДМК Пресс",
+        (
+            "глубокое обучение",
+            "нейронные сети",
+            "нейронных сетей",
+            "сверточные нейронные сети",
+            "рекуррентные нейронные сети",
+            "обратного распространения",
+            "deep learning",
+        ),
+    ),
+    CanonicalBook(
+        "nikolenko",
+        ("С. И. Николенко", "А. А. Кадурин", "Е. О. Архангельская"),
+        "Глубокое обучение. Погружение в мир нейронных сетей",
+        "Питер",
+        (
+            "глубокое обучение",
+            "нейронные сети",
+            "нейронных сетей",
+            "сверточные нейронные сети",
+        ),
+    ),
+    CanonicalBook(
+        "haykin",
+        ("С. Хайкин",),
+        "Нейронные сети: полный курс",
+        "Вильямс",
+        (
+            "нейронные сети",
+            "нейронных сетей",
+            "персептрон",
+            "обратного распространения",
+        ),
+    ),
+    CanonicalBook(
+        "flach",
+        ("П. Флах",),
+        "Машинное обучение. Наука и искусство построения алгоритмов, "
+        "которые извлекают знания из данных",
+        "ДМК Пресс",
+        (
+            "машинное обучение",
+            "деревья решений",
+            "линейная регрессия",
+            "кластеризация",
+            "логистическая регрессия",
+            "опорных векторов",
+        ),
+    ),
+    CanonicalBook(
+        "james",
+        ("Г. Джеймс", "Д. Уиттон", "Т. Хасти", "Р. Тибширани"),
+        "Введение в статистическое обучение с примерами на языке R",
+        "ДМК Пресс",
+        (
+            "статистическое обучение",
+            "линейная регрессия",
+            "кросс-валидация",
+            "регуляризация",
+            "деревья решений",
+            "опорных векторов",
+        ),
+    ),
+    CanonicalBook(
+        "cormen",
+        ("Т. Кормен", "Ч. Лейзерсон", "Р. Ривест", "К. Штайн"),
+        "Алгоритмы: построение и анализ",
+        "Вильямс",
+        (
+            "алгоритмы",
+            "сортировка",
+            "теория графов",
+            "кратчайшие пути",
+            "динамическое программирование",
+            "сложность алгоритмов",
+            "структуры данных",
+        ),
+    ),
+    CanonicalBook(
+        "knuth",
+        ("Д. Кнут",),
+        "Искусство программирования",
+        "Вильямс",
+        ("алгоритмы сортировки", "сортировка", "комбинаторные алгоритмы"),
+    ),
+    CanonicalBook(
+        "ilyin-poznyak-ag",
+        ("В. А. Ильин", "Э. Г. Позняк"),
+        "Аналитическая геометрия",
+        "Физматлит",
+        (
+            "аналитическая геометрия",
+            "кривые второго порядка",
+            "поверхности второго порядка",
+            "прямая и плоскость",
+            "векторная алгебра",
+        ),
+    ),
+    CanonicalBook(
+        "ilyin-poznyak-la",
+        ("В. А. Ильин", "Э. Г. Позняк"),
+        "Линейная алгебра",
+        "Физматлит",
+        (
+            "линейная алгебра",
+            "матрицы",
+            "определители",
+            "линейные пространства",
+            "собственные значения",
+            "системы линейных уравнений",
+            "квадратичные формы",
+        ),
+    ),
+    CanonicalBook(
+        "beklemishev",
+        ("Д. В. Беклемишев",),
+        "Курс аналитической геометрии и линейной алгебры",
+        "Физматлит",
+        (
+            "аналитическая геометрия",
+            "линейная алгебра",
+            "кривые второго порядка",
+            "квадратичные формы",
+        ),
+    ),
+    CanonicalBook(
+        "akopyan-zaslavsky",
+        ("А. В. Акопян", "А. А. Заславский"),
+        "Геометрические свойства кривых второго порядка",
+        "МЦНМО",
+        ("кривые второго порядка", "коники", "конические сечения"),
+    ),
+    CanonicalBook(
+        "kostrikin",
+        ("А. И. Кострикин",),
+        "Введение в алгебру",
+        "МЦНМО",
+        ("алгебра", "линейная алгебра", "многочлены", "группы"),
+    ),
+    CanonicalBook(
+        "vinberg",
+        ("Э. Б. Винберг",),
+        "Курс алгебры",
+        "МЦНМО",
+        ("алгебра", "линейная алгебра", "многочлены", "квадратичные формы"),
+    ),
+    CanonicalBook(
+        "zorich",
+        ("В. А. Зорич",),
+        "Математический анализ",
+        "МЦНМО",
+        (
+            "математический анализ",
+            "предел функции",
+            "производная",
+            "интеграл",
+            "числовые ряды",
+        ),
+    ),
+    CanonicalBook(
+        "fichtenholz",
+        ("Г. М. Фихтенгольц",),
+        "Курс дифференциального и интегрального исчисления",
+        "Физматлит",
+        ("математический анализ", "интеграл", "производная", "числовые ряды"),
+    ),
+    CanonicalBook(
+        "shiryaev",
+        ("А. Н. Ширяев",),
+        "Вероятность",
+        "МЦНМО",
+        (
+            "теория вероятностей",
+            "случайные величины",
+            "марковские цепи",
+            "предельные теоремы",
+        ),
+    ),
+    CanonicalBook(
+        "gmurman",
+        ("В. Е. Гмурман",),
+        "Теория вероятностей и математическая статистика",
+        "Юрайт",
+        (
+            "теория вероятностей",
+            "математическая статистика",
+            "случайные величины",
+            "проверка гипотез",
+        ),
+    ),
+    CanonicalBook(
+        "vereshchagin-shen",
+        ("Н. К. Верещагин", "А. Шень"),
+        "Лекции по математической логике и теории алгоритмов",
+        "МЦНМО",
+        ("математическая логика", "теория алгоритмов", "вычислимые функции"),
+    ),
+    CanonicalBook(
+        "shen-programming",
+        ("А. Шень",),
+        "Программирование: теоремы и задачи",
+        "МЦНМО",
+        ("программирование", "алгоритмы", "сортировка", "рекурсия"),
+    ),
+    CanonicalBook(
+        "aho",
+        ("А. Ахо", "М. Лам", "Р. Сети", "Дж. Ульман"),
+        "Компиляторы: принципы, технологии и инструментарий",
+        "Вильямс",
+        (
+            "компиляторы",
+            "синтаксический анализ",
+            "лексический анализ",
+            "формальные грамматики",
+        ),
+    ),
+    CanonicalBook(
+        "tanenbaum-os",
+        ("Э. Таненбаум", "Х. Бос"),
+        "Современные операционные системы",
+        "Питер",
+        ("операционные системы", "процессы и потоки", "управление памятью"),
+    ),
+    CanonicalBook(
+        "date",
+        ("К. Дж. Дейт",),
+        "Введение в системы баз данных",
+        "Вильямс",
+        ("базы данных", "реляционная модель", "sql", "нормализация", "транзакции"),
+    ),
+    CanonicalBook(
+        "yablonsky",
+        ("С. В. Яблонский",),
+        "Введение в дискретную математику",
+        "Высшая школа",
+        ("дискретная математика", "теория графов", "булевы функции"),
+    ),
+    CanonicalBook(
+        "gavrilov-sapozhenko",
+        ("Г. П. Гаврилов", "А. А. Сапоженко"),
+        "Задачи и упражнения по дискретной математике",
+        "Физматлит",
+        ("дискретная математика", "теория графов", "булевы функции"),
+    ),
 )
 
 
@@ -1267,37 +2357,95 @@ def _unique(values: Iterable[str]) -> list[str]:
     return list(seen.values())
 
 
-def build_profile(topic: str, discipline: str, extra_terms: Sequence[str] = ()) -> TopicProfile:
+def build_profile(
+    topic: str, discipline: str, extra_terms: Sequence[str] = ()
+) -> TopicProfile:
     topic, discipline = clean(topic), clean(discipline)
     topic_set = stem_set(topic)
     discipline_set = stem_set(discipline)
     topic_entries = [entry for entry in TERMS if entry.matches(topic_set)]
-    context_entries = [entry for entry in TERMS if entry not in topic_entries and entry.matches(discipline_set)]
+    context_entries = [
+        entry
+        for entry in TERMS
+        if entry not in topic_entries and entry.matches(discipline_set)
+    ]
     dictionary_ru = _unique(term for entry in topic_entries for term in entry.ru)
     dictionary_en = _unique(term for entry in topic_entries for term in entry.en)
     llm_ru = _unique(term for term in extra_terms if has_cyrillic(term))
-    llm_en = _unique(term for term in extra_terms if clean(term) and not has_cyrillic(term))
-    ru_terms = _unique([*dictionary_ru[:2], *llm_ru[:2], *dictionary_ru[2:], *llm_ru[2:]])
-    en_terms = _unique([*dictionary_en[:2], *llm_en[:2], *dictionary_en[2:], *llm_en[2:]])
-    broad_ru = _unique([*(term for entry in topic_entries for term in entry.broad_ru),
-                        *(term for entry in context_entries for term in entry.ru[:1]), discipline])
-    broad_en = _unique([*(term for entry in topic_entries for term in entry.broad_en),
-                        *(term for entry in context_entries for term in entry.en[:1])])
-    broad_ru = [term for term in broad_ru if normalise(term) != normalise(topic)] or [discipline]
+    llm_en = _unique(
+        term for term in extra_terms if clean(term) and not has_cyrillic(term)
+    )
+    ru_terms = _unique(
+        [*dictionary_ru[:2], *llm_ru[:2], *dictionary_ru[2:], *llm_ru[2:]]
+    )
+    en_terms = _unique(
+        [*dictionary_en[:2], *llm_en[:2], *dictionary_en[2:], *llm_en[2:]]
+    )
+    broad_ru = _unique(
+        [
+            *(term for entry in topic_entries for term in entry.broad_ru),
+            *(term for entry in context_entries for term in entry.ru[:1]),
+            discipline,
+        ]
+    )
+    broad_en = _unique(
+        [
+            *(term for entry in topic_entries for term in entry.broad_en),
+            *(term for entry in context_entries for term in entry.en[:1]),
+        ]
+    )
+    broad_ru = [term for term in broad_ru if normalise(term) != normalise(topic)] or [
+        discipline
+    ]
     general = broad_ru[0] if broad_ru else discipline
     exact = f'"{topic}" {general}'.strip()
-    terminology = " ".join(_unique([*ru_terms[:2], *en_terms[:3]])) or f"{topic} {discipline}"
+    terminology = (
+        " ".join(_unique([*ru_terms[:2], *en_terms[:3]])) or f"{topic} {discipline}"
+    )
     generalised = f"{general} учебное пособие pdf"
     article_ru = _unique([topic, *ru_terms[:3]])[:4]
     article_en = _unique([*en_terms[:3], *broad_en[:1]])[:4]
-    textbook_queries = _unique([f"{topic} учебное пособие", f"{general} учебное пособие", f"{discipline} учебник"])
-    phrases = tuple(dict.fromkeys(phrase for term in [*ru_terms, *en_terms] if (phrase := phrase_stems(term))))
-    broad = tuple(dict.fromkeys(phrase for term in [*broad_ru, *broad_en] if (phrase := phrase_stems(term))))
-    joint = topic_set | discipline_set | frozenset(s for term in broad_ru for s in stems(term))
-    catalog = tuple(book for book in CANONICAL_BOOKS if book.matches(topic_set) or book.matches(joint))
-    return TopicProfile(topic, discipline, classify_area(topic, discipline), topic_set, discipline_set, phrases,
-                        broad, (exact, terminology, generalised), tuple(article_ru), tuple(article_en),
-                        tuple(textbook_queries), catalog[:4])
+    textbook_queries = _unique(
+        [
+            f"{topic} учебное пособие",
+            f"{general} учебное пособие",
+            f"{discipline} учебник",
+        ]
+    )
+    phrases = tuple(
+        dict.fromkeys(
+            phrase for term in [*ru_terms, *en_terms] if (phrase := phrase_stems(term))
+        )
+    )
+    broad = tuple(
+        dict.fromkeys(
+            phrase for term in [*broad_ru, *broad_en] if (phrase := phrase_stems(term))
+        )
+    )
+    joint = (
+        topic_set
+        | discipline_set
+        | frozenset(s for term in broad_ru for s in stems(term))
+    )
+    catalog = tuple(
+        book
+        for book in CANONICAL_BOOKS
+        if book.matches(topic_set) or book.matches(joint)
+    )
+    return TopicProfile(
+        topic,
+        discipline,
+        classify_area(topic, discipline),
+        topic_set,
+        discipline_set,
+        phrases,
+        broad,
+        (exact, terminology, generalised),
+        tuple(article_ru),
+        tuple(article_en),
+        tuple(textbook_queries),
+        catalog[:4],
+    )
 
 
 @dataclass
@@ -1344,7 +2492,9 @@ class Candidate:
     reason: str = ""
 
     def text(self) -> str:
-        return " ".join([self.title, self.abstract, " ".join(self.keywords), self.body[:6000]])
+        return " ".join(
+            [self.title, self.abstract, " ".join(self.keywords), self.body[:6000]]
+        )
 
 
 @dataclass(frozen=True)
@@ -1368,14 +2518,28 @@ class LiteratureSource:
 
     def to_dict(self, *, extended: bool = True) -> dict[str, Any]:
         data: dict[str, Any] = {
-            "title": self.title, "authors": list(self.authors), "type": self.type, "year": self.year,
-            "publisher_or_journal": self.publisher_or_journal, "verification_badge": self.verification_badge,
-            "pdf_url": self.pdf_url, "source_url": self.source_url, "relevance_score": self.relevance_score,
+            "title": self.title,
+            "authors": list(self.authors),
+            "type": self.type,
+            "year": self.year,
+            "publisher_or_journal": self.publisher_or_journal,
+            "verification_badge": self.verification_badge,
+            "pdf_url": self.pdf_url,
+            "source_url": self.source_url,
+            "relevance_score": self.relevance_score,
         }
         if extended:
-            data.update({"doi": self.doi or None, "isbn": self.isbn or None, "udc": self.udc or None,
-                         "language": self.language or None, "origin": self.origin,
-                         "evidence": list(self.evidence), "score_breakdown": dict(self.score_breakdown)})
+            data.update(
+                {
+                    "doi": self.doi or None,
+                    "isbn": self.isbn or None,
+                    "udc": self.udc or None,
+                    "language": self.language or None,
+                    "origin": self.origin,
+                    "evidence": list(self.evidence),
+                    "score_breakdown": dict(self.score_breakdown),
+                }
+            )
         return data
 
 
@@ -1401,11 +2565,20 @@ class TopicLiterature:
         return len(self.textbooks) >= 1 or len(self.articles) >= 2
 
     def to_dict(self, *, extended: bool = True) -> dict[str, Any]:
-        data = {"discipline": self.discipline, "topic": self.topic, "meets_requirement": self.meets_requirement,
-                "sources": [source.to_dict(extended=extended) for source in self.sources]}
+        data = {
+            "discipline": self.discipline,
+            "topic": self.topic,
+            "meets_requirement": self.meets_requirement,
+            "sources": [source.to_dict(extended=extended) for source in self.sources],
+        }
         if extended:
-            data.update({"queries": self.queries, "unavailable_sources": self.unavailable,
-                         "rejected": self.rejected[:50]})
+            data.update(
+                {
+                    "queries": self.queries,
+                    "unavailable_sources": self.unavailable,
+                    "rejected": self.rejected[:50],
+                }
+            )
         return data
 
 
@@ -1420,7 +2593,11 @@ class SearchContext:
 
 def _int(value: Any) -> int | None:
     try:
-        number = int(str(value).strip()[:4]) if value is not None and str(value).strip() else None
+        number = (
+            int(str(value).strip()[:4])
+            if value is not None and str(value).strip()
+            else None
+        )
     except ValueError:
         return None
     return _plausible_year(number)
@@ -1429,20 +2606,29 @@ def _int(value: Any) -> int | None:
 def _abstract_from_index(index: dict[str, list[int]] | None) -> str:
     if not index:
         return ""
-    positions = sorted((position, word) for word, places in index.items() for position in places)
+    positions = sorted(
+        (position, word) for word, places in index.items() for position in places
+    )
     return clean(" ".join(word for _, word in positions))[:1500]
 
 
-async def search_openalex(ctx: SearchContext, query: str, *, language: str | None = "ru",
-                          kind: SourceKind = "article") -> list[Candidate]:
+async def search_openalex(
+    ctx: SearchContext,
+    query: str,
+    *,
+    language: str | None = "ru",
+    kind: SourceKind = "article",
+) -> list[Candidate]:
     types = "article|review" if kind == "article" else "book|book-chapter"
     filters = [f"type:{types}", "is_oa:true"]
     if language:
         filters.append(f"language:{language}")
     params = {
-        "search": query, "filter": ",".join(filters), "per_page": "25",
+        "search": query,
+        "filter": ",".join(filters),
+        "per_page": "25",
         "select": "id,doi,display_name,publication_year,language,type,authorships,primary_location,"
-                  "best_oa_location,open_access,cited_by_count,biblio,primary_topic,abstract_inverted_index",
+        "best_oa_location,open_access,cited_by_count,biblio,primary_topic,abstract_inverted_index",
     }
     if ctx.config.contact_email:
         params["mailto"] = ctx.config.contact_email
@@ -1457,31 +2643,69 @@ async def search_openalex(ctx: SearchContext, query: str, *, language: str | Non
         source = location.get("source") or {}
         best = work.get("best_oa_location") or {}
         access = work.get("open_access") or {}
-        pdfs = [url for url in (best.get("pdf_url"), location.get("pdf_url"),
-                                access.get("oa_url") if str(access.get("oa_url") or "").lower().endswith(".pdf") else None)
-                if url]
-        landing = best.get("landing_page_url") or location.get("landing_page_url") or \
-            (f"https://doi.org/{doi}" if doi else work.get("id") or "")
+        pdfs = [
+            url
+            for url in (
+                best.get("pdf_url"),
+                location.get("pdf_url"),
+                access.get("oa_url")
+                if str(access.get("oa_url") or "").lower().endswith(".pdf")
+                else None,
+            )
+            if url
+        ]
+        landing = (
+            best.get("landing_page_url")
+            or location.get("landing_page_url")
+            or (f"https://doi.org/{doi}" if doi else work.get("id") or "")
+        )
         authorships = work.get("authorships") or []
-        authors = [clean((item.get("author") or {}).get("display_name")) for item in authorships[:8]]
-        affiliations = [clean(inst.get("display_name")) for item in authorships for inst in item.get("institutions") or []]
+        authors = [
+            clean((item.get("author") or {}).get("display_name"))
+            for item in authorships[:8]
+        ]
+        affiliations = [
+            clean(inst.get("display_name"))
+            for item in authorships
+            for inst in item.get("institutions") or []
+        ]
         biblio = work.get("biblio") or {}
-        pages = "–".join(str(page) for page in (biblio.get("first_page"), biblio.get("last_page")) if page)
+        pages = "–".join(
+            str(page)
+            for page in (biblio.get("first_page"), biblio.get("last_page"))
+            if page
+        )
         topic = work.get("primary_topic") or {}
         work_type = str(work.get("type") or "")
-        candidate_kind: SourceKind = "textbook" if work_type in {"book", "book-chapter"} else "article"
+        candidate_kind: SourceKind = (
+            "textbook" if work_type in {"book", "book-chapter"} else "article"
+        )
         venue_type = str(source.get("type") or "")
-        candidates.append(Candidate(
-            kind=candidate_kind, title=title[:500], origin="OpenAlex", source_url=landing,
-            authors=[author for author in authors if author], year=_int(work.get("publication_year")),
-            venue=clean(source.get("display_name")), publisher=clean(source.get("host_organization_name")),
-            abstract=_abstract_from_index(work.get("abstract_inverted_index")), language=work.get("language") or "",
-            doi=doi, volume=str(biblio.get("volume") or ""), issue=str(biblio.get("issue") or ""), pages=pages,
-            citations=work.get("cited_by_count"), affiliations=[name for name in affiliations if name][:8],
-            venue_type=venue_type, field_of_study=clean((topic.get("field") or {}).get("display_name")),
-            peer_reviewed=candidate_kind == "article" and venue_type in {"journal", "conference"},
-            pdf_candidates=_unique(pdfs),
-        ))
+        candidates.append(
+            Candidate(
+                kind=candidate_kind,
+                title=title[:500],
+                origin="OpenAlex",
+                source_url=landing,
+                authors=[author for author in authors if author],
+                year=_int(work.get("publication_year")),
+                venue=clean(source.get("display_name")),
+                publisher=clean(source.get("host_organization_name")),
+                abstract=_abstract_from_index(work.get("abstract_inverted_index")),
+                language=work.get("language") or "",
+                doi=doi,
+                volume=str(biblio.get("volume") or ""),
+                issue=str(biblio.get("issue") or ""),
+                pages=pages,
+                citations=work.get("cited_by_count"),
+                affiliations=[name for name in affiliations if name][:8],
+                venue_type=venue_type,
+                field_of_study=clean((topic.get("field") or {}).get("display_name")),
+                peer_reviewed=candidate_kind == "article"
+                and venue_type in {"journal", "conference"},
+                pdf_candidates=_unique(pdfs),
+            )
+        )
     return candidates
 
 
@@ -1489,21 +2713,34 @@ def mathnet_pdf_url(doi: str) -> str:
     match = re.fullmatch(r"10\.4213/([a-z]+)(\d+)", doi or "")
     if not match:
         return ""
-    return (f"https://www.mathnet.ru/php/getFT.phtml?jrnid={match.group(1)}&paperid={match.group(2)}"
-            f"&what=fullt&option_lang=rus")
+    return (
+        f"https://www.mathnet.ru/php/getFT.phtml?jrnid={match.group(1)}&paperid={match.group(2)}"
+        f"&what=fullt&option_lang=rus"
+    )
 
 
-async def search_crossref(ctx: SearchContext, query: str, *, prefix: str | None = None,
-                          russian_only: bool = True, kind: SourceKind = "article") -> list[Candidate]:
-    types = ["type:journal-article", "type:proceedings-article"] if kind == "article" else \
-        ["type:book", "type:monograph", "type:edited-book", "type:reference-book"]
+async def search_crossref(
+    ctx: SearchContext,
+    query: str,
+    *,
+    prefix: str | None = None,
+    russian_only: bool = True,
+    kind: SourceKind = "article",
+) -> list[Candidate]:
+    types = (
+        ["type:journal-article", "type:proceedings-article"]
+        if kind == "article"
+        else ["type:book", "type:monograph", "type:edited-book", "type:reference-book"]
+    )
     filters = [*types]
     if prefix:
         filters.append(f"prefix:{prefix}")
     params = {
-        "query.bibliographic": query, "filter": ",".join(filters), "rows": "20",
+        "query.bibliographic": query,
+        "filter": ",".join(filters),
+        "rows": "20",
         "select": "DOI,title,container-title,issued,author,is-referenced-by-count,volume,issue,page,link,ISSN,ISBN,"
-                  "publisher,type,abstract,language,update-to,URL",
+        "publisher,type,abstract,language,update-to,URL",
     }
     if ctx.config.contact_email:
         params["mailto"] = ctx.config.contact_email
@@ -1514,49 +2751,97 @@ async def search_crossref(ctx: SearchContext, query: str, *, prefix: str | None 
         doi = normalise_doi(work.get("DOI") or "")
         if not title or not doi:
             continue
-        if any("retract" in str(update.get("type", "")).lower() for update in work.get("update-to") or []):
+        if any(
+            "retract" in str(update.get("type", "")).lower()
+            for update in work.get("update-to") or []
+        ):
             continue
         language = str(work.get("language") or "")
         if russian_only and not has_cyrillic(title) and language != "ru":
             continue
         issued = ((work.get("issued") or {}).get("date-parts") or [[None]])[0]
-        authors = [clean(" ".join(person.get(key) or "" for key in ("given", "family")))
-                   for person in (work.get("author") or [])[:8]]
-        affiliations = [clean(item.get("name")) for person in work.get("author") or []
-                        for item in person.get("affiliation") or []]
-        pdfs = [link.get("URL") for link in work.get("link") or []
-                if "pdf" in str(link.get("content-type") or "").lower() and link.get("URL")]
-        origin = next((name for doi_prefix, name in TRUSTED_DOI_PREFIXES.items() if doi.startswith(doi_prefix + "/")),
-                      "Crossref")
+        authors = [
+            clean(" ".join(person.get(key) or "" for key in ("given", "family")))
+            for person in (work.get("author") or [])[:8]
+        ]
+        affiliations = [
+            clean(item.get("name"))
+            for person in work.get("author") or []
+            for item in person.get("affiliation") or []
+        ]
+        pdfs = [
+            link.get("URL")
+            for link in work.get("link") or []
+            if "pdf" in str(link.get("content-type") or "").lower() and link.get("URL")
+        ]
+        origin = next(
+            (
+                name
+                for doi_prefix, name in TRUSTED_DOI_PREFIXES.items()
+                if doi.startswith(doi_prefix + "/")
+            ),
+            "Crossref",
+        )
         if doi.startswith("10.4213/") and (pdf := mathnet_pdf_url(doi)):
             pdfs.append(pdf)
         work_type = str(work.get("type") or "")
         venue = clean(next(iter(work.get("container-title") or []), ""))
         is_book = work_type in {"book", "monograph", "edited-book", "reference-book"}
-        isbn = next((valid for raw in work.get("ISBN") or [] if (valid := valid_isbn(raw))), "")
-        candidates.append(Candidate(
-            kind="textbook" if is_book else "article", title=title[:500], origin=origin,
-            source_url="https://doi.org/" + quote(doi, safe="/"), authors=[a for a in authors if a],
-            year=_int(issued[0] if issued else None), venue=venue, publisher=clean(work.get("publisher")),
-            abstract=strip_tags(work.get("abstract") or "")[:1500], language=language or ("ru" if has_cyrillic(title) else ""),
-            doi=doi, volume=str(work.get("volume") or ""), issue=str(work.get("issue") or ""),
-            pages=str(work.get("page") or ""), citations=work.get("is-referenced-by-count"),
-            affiliations=[a for a in affiliations if a][:8], isbn=isbn,
-            venue_type="journal" if work_type == "journal-article" else ("conference" if work_type == "proceedings-article" else work_type),
-            peer_reviewed=(work_type in {"journal-article", "proceedings-article"} and bool(venue)) or origin != "Crossref",
-            pdf_candidates=_unique(pdfs),
-        ))
+        isbn = next(
+            (valid for raw in work.get("ISBN") or [] if (valid := valid_isbn(raw))), ""
+        )
+        candidates.append(
+            Candidate(
+                kind="textbook" if is_book else "article",
+                title=title[:500],
+                origin=origin,
+                source_url="https://doi.org/" + quote(doi, safe="/"),
+                authors=[a for a in authors if a],
+                year=_int(issued[0] if issued else None),
+                venue=venue,
+                publisher=clean(work.get("publisher")),
+                abstract=strip_tags(work.get("abstract") or "")[:1500],
+                language=language or ("ru" if has_cyrillic(title) else ""),
+                doi=doi,
+                volume=str(work.get("volume") or ""),
+                issue=str(work.get("issue") or ""),
+                pages=str(work.get("page") or ""),
+                citations=work.get("is-referenced-by-count"),
+                affiliations=[a for a in affiliations if a][:8],
+                isbn=isbn,
+                venue_type="journal"
+                if work_type == "journal-article"
+                else (
+                    "conference" if work_type == "proceedings-article" else work_type
+                ),
+                peer_reviewed=(
+                    work_type in {"journal-article", "proceedings-article"}
+                    and bool(venue)
+                )
+                or origin != "Crossref",
+                pdf_candidates=_unique(pdfs),
+            )
+        )
     return candidates
 
 
 async def search_semantic_scholar(ctx: SearchContext, query: str) -> list[Candidate]:
     if not ctx.config.semantic_scholar_enabled:
         return []
-    headers = {"x-api-key": ctx.config.semantic_scholar_api_key} if ctx.config.semantic_scholar_api_key else None
-    params = {"query": query, "limit": "20",
-              "fields": "title,year,authors,venue,publicationVenue,externalIds,openAccessPdf,citationCount,abstract,"
-                        "fieldsOfStudy,publicationTypes,journal,url"}
-    data = await ctx.http.get_json(SEMANTIC_SCHOLAR_SEARCH, params=params, headers=headers)
+    headers = (
+        {"x-api-key": ctx.config.semantic_scholar_api_key}
+        if ctx.config.semantic_scholar_api_key
+        else None
+    )
+    params = {
+        "query": query,
+        "limit": "20",
+        "fields": "title,year,authors,venue,publicationVenue,externalIds,openAccessPdf,citationCount,abstract,"
+        "fieldsOfStudy,publicationTypes,journal,url",
+    }
+    data = await ctx.http.get_json(
+        SEMANTIC_SCHOLAR_SEARCH, params=params, headers=headers
+    )
     candidates = []
     for paper in data.get("data") or []:
         title = clean(paper.get("title"))
@@ -1567,24 +2852,44 @@ async def search_semantic_scholar(ctx: SearchContext, query: str) -> list[Candid
         journal = paper.get("journal") or {}
         pdf = (paper.get("openAccessPdf") or {}).get("url")
         types = {str(kind).lower() for kind in paper.get("publicationTypes") or []}
-        candidates.append(Candidate(
-            kind="article", title=title[:500], origin="Semantic Scholar",
-            source_url=f"https://doi.org/{doi}" if doi else clean(paper.get("url")),
-            authors=[clean(a.get("name")) for a in (paper.get("authors") or [])[:8] if a.get("name")],
-            year=_int(paper.get("year")), venue=clean(journal.get("name") or paper.get("venue") or venue.get("name")),
-            abstract=clean(paper.get("abstract"))[:1500], language="ru" if has_cyrillic(title) else "en", doi=doi,
-            volume=clean(journal.get("volume")), pages=clean(journal.get("pages")),
-            citations=paper.get("citationCount"), venue_type=clean(venue.get("type")).lower(),
-            peer_reviewed=bool(types & {"journalarticle", "conference"}) or clean(venue.get("type")).lower() in {"journal", "conference"},
-            field_of_study=", ".join(paper.get("fieldsOfStudy") or []), pdf_candidates=[pdf] if pdf else [],
-        ))
+        candidates.append(
+            Candidate(
+                kind="article",
+                title=title[:500],
+                origin="Semantic Scholar",
+                source_url=f"https://doi.org/{doi}" if doi else clean(paper.get("url")),
+                authors=[
+                    clean(a.get("name"))
+                    for a in (paper.get("authors") or [])[:8]
+                    if a.get("name")
+                ],
+                year=_int(paper.get("year")),
+                venue=clean(
+                    journal.get("name") or paper.get("venue") or venue.get("name")
+                ),
+                abstract=clean(paper.get("abstract"))[:1500],
+                language="ru" if has_cyrillic(title) else "en",
+                doi=doi,
+                volume=clean(journal.get("volume")),
+                pages=clean(journal.get("pages")),
+                citations=paper.get("citationCount"),
+                venue_type=clean(venue.get("type")).lower(),
+                peer_reviewed=bool(types & {"journalarticle", "conference"})
+                or clean(venue.get("type")).lower() in {"journal", "conference"},
+                field_of_study=", ".join(paper.get("fieldsOfStudy") or []),
+                pdf_candidates=[pdf] if pdf else [],
+            )
+        )
     return candidates
 
 
 async def search_cyberleninka(ctx: SearchContext, query: str) -> list[Candidate]:
     payload = {"mode": "articles", "q": query, "size": 10, "from": 0}
-    headers = {"Referer": f"{CYBERLENINKA}/search?q={quote(query)}", "Origin": CYBERLENINKA,
-               "Accept": "application/json"}
+    headers = {
+        "Referer": f"{CYBERLENINKA}/search?q={quote(query)}",
+        "Origin": CYBERLENINKA,
+        "Accept": "application/json",
+    }
     data = await ctx.http.post_json(CYBERLENINKA_SEARCH, payload, headers=headers)
     if not isinstance(data, dict):
         raise SourceUnavailable("КиберЛенинка вернула неожиданный ответ")
@@ -1598,18 +2903,36 @@ async def search_cyberleninka(ctx: SearchContext, query: str) -> list[Candidate]
         authors = item.get("authors") or []
         if isinstance(authors, str):
             authors = [part for part in re.split(r"\s*,\s*", authors) if part]
-        candidates.append(Candidate(
-            kind="article", title=title[:500], origin="КиберЛенинка", source_url=url,
-            authors=[strip_tags(str(author)) for author in authors[:8]], year=_int(item.get("year")),
-            venue=strip_tags(item.get("journal") or ""), abstract=strip_tags(item.get("annotation") or "")[:1500],
-            language="ru" if has_cyrillic(title) else "", venue_type="journal",
-            pdf_candidates=[url + "/pdf"], enrich={"cyberleninka"},
-        ))
+        candidates.append(
+            Candidate(
+                kind="article",
+                title=title[:500],
+                origin="КиберЛенинка",
+                source_url=url,
+                authors=[strip_tags(str(author)) for author in authors[:8]],
+                year=_int(item.get("year")),
+                venue=strip_tags(item.get("journal") or ""),
+                abstract=strip_tags(item.get("annotation") or "")[:1500],
+                language="ru" if has_cyrillic(title) else "",
+                venue_type="journal",
+                pdf_candidates=[url + "/pdf"],
+                enrich={"cyberleninka"},
+            )
+        )
     return candidates
 
 
-_KNOWN_LABELS = {"вак": "ВАК", "rsci": "RSCI", "ринц": "РИНЦ", "scopus": "Scopus", "web of science": "Web of Science",
-                 "wos": "Web of Science", "esci": "ESCI", "doaj": "DOAJ", "erih plus": "ERIH PLUS"}
+_KNOWN_LABELS = {
+    "вак": "ВАК",
+    "rsci": "RSCI",
+    "ринц": "РИНЦ",
+    "scopus": "Scopus",
+    "web of science": "Web of Science",
+    "wos": "Web of Science",
+    "esci": "ESCI",
+    "doaj": "DOAJ",
+    "erih plus": "ERIH PLUS",
+}
 _FIELD_LINE = re.compile(r"Область наук[^:\n]*[:\n]\s*([^\n]{3,90})")
 
 
@@ -1624,13 +2947,17 @@ def labels_from(texts: Iterable[str]) -> set[str]:
 
 
 async def enrich_cyberleninka(ctx: SearchContext, candidate: Candidate) -> None:
-    page = parse_html(await ctx.http.get_text(candidate.source_url), candidate.source_url)
+    page = parse_html(
+        await ctx.http.get_text(candidate.source_url), candidate.source_url
+    )
     candidate.title = page.first("citation_title") or candidate.title
     authors = page.all("citation_author")
     if authors:
         candidate.authors = authors[:8]
     candidate.venue = page.first("citation_journal_title") or candidate.venue
-    candidate.year = _int(page.first("citation_publication_date", "citation_date")) or candidate.year
+    candidate.year = (
+        _int(page.first("citation_publication_date", "citation_date")) or candidate.year
+    )
     candidate.volume = page.first("citation_volume") or candidate.volume
     candidate.issue = page.first("citation_issue") or candidate.issue
     first, last = page.first("citation_firstpage"), page.first("citation_lastpage")
@@ -1639,11 +2966,17 @@ async def enrich_cyberleninka(ctx: SearchContext, candidate: Candidate) -> None:
     candidate.doi = normalise_doi(page.first("citation_doi")) or candidate.doi
     keywords = page.first("citation_keywords", "keywords")
     if keywords:
-        candidate.keywords = [clean(word) for word in re.split(r"[;,]", keywords) if clean(word)][:15]
-    candidate.abstract = candidate.abstract or page.first("description", "og:description")[:1500]
+        candidate.keywords = [
+            clean(word) for word in re.split(r"[;,]", keywords) if clean(word)
+        ][:15]
+    candidate.abstract = (
+        candidate.abstract or page.first("description", "og:description")[:1500]
+    )
     pdf = page.first("citation_pdf_url")
     if pdf:
-        candidate.pdf_candidates = _unique([urljoin(candidate.source_url, pdf), *candidate.pdf_candidates])
+        candidate.pdf_candidates = _unique(
+            [urljoin(candidate.source_url, pdf), *candidate.pdf_candidates]
+        )
     candidate.labels |= labels_from(page.labels)
     front = parse_front_matter(page.text[:20000])
     candidate.udc = candidate.udc or front.udc
@@ -1652,7 +2985,14 @@ async def enrich_cyberleninka(ctx: SearchContext, candidate: Candidate) -> None:
     candidate.doi = candidate.doi or front.doi
     if match := _FIELD_LINE.search(page.text):
         candidate.field_of_study = clean(match.group(1))
-    indexed = candidate.labels & {"ВАК", "RSCI", "РИНЦ", "Scopus", "Web of Science", "ESCI"}
+    indexed = candidate.labels & {
+        "ВАК",
+        "RSCI",
+        "РИНЦ",
+        "Scopus",
+        "Web of Science",
+        "ESCI",
+    }
     candidate.peer_reviewed = bool(indexed) or bool(candidate.doi)
 
 
@@ -1667,34 +3007,63 @@ def parse_mccme_entry(text: str) -> tuple[list[str], str, str, int | None]:
     remaining = clean(text)
     authors: list[str] = []
     while True:
-        match = re.match(r"^([А-ЯЁ]\.\s?(?:[А-ЯЁ]\.\s?)?[А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?)\s*(?:,|и\b)?\s*", remaining)
+        match = re.match(
+            r"^([А-ЯЁ]\.\s?(?:[А-ЯЁ]\.\s?)?[А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?)\s*(?:,|и\b)?\s*",
+            remaining,
+        )
         if not match:
             break
         authors.append(clean(match.group(1)))
-        remaining = remaining[match.end():]
+        remaining = remaining[match.end() :]
     remaining = remaining.lstrip(".,: ")
     title = _MCCME_TAIL.sub("", remaining).strip(" .,;:")
     years = [int(year) for year in re.findall(r"\b((?:19[5-9]|20[0-4])\d)\b", text)]
     publisher = detect_publisher(text) or "МЦНМО"
-    return authors, title[:300], publisher, _plausible_year(max(years)) if years else None
+    return (
+        authors,
+        title[:300],
+        publisher,
+        _plausible_year(max(years)) if years else None,
+    )
 
 
 async def search_mccme(ctx: SearchContext) -> list[Candidate]:
     page = parse_html(await ctx.http.get_text(MCCME_FREE_BOOKS), MCCME_FREE_BOOKS)
     candidates = []
     for text, links in page.items:
-        pdf = next((href for href, label in links
-                    if urlsplit(href).path.lower().endswith(".pdf") or "pdf" in normalise(label)), "")
-        if not pdf or url_extension(pdf) in {".zip", ".djvu", ".ps", ".gz"} or len(text) < 10:
+        pdf = next(
+            (
+                href
+                for href, label in links
+                if urlsplit(href).path.lower().endswith(".pdf")
+                or "pdf" in normalise(label)
+            ),
+            "",
+        )
+        if (
+            not pdf
+            or url_extension(pdf) in {".zip", ".djvu", ".ps", ".gz"}
+            or len(text) < 10
+        ):
             continue
         authors, title, publisher, year = parse_mccme_entry(text)
         if not title or not authors:
             continue
-        candidates.append(Candidate(
-            kind="textbook", title=title, origin="МЦНМО", source_url=MCCME_FREE_BOOKS, authors=authors,
-            year=year, publisher=publisher, language="ru", venue_type="publisher-library",
-            pdf_candidates=[pdf], label=kind_label(text) or "Учебное пособие",
-        ))
+        candidates.append(
+            Candidate(
+                kind="textbook",
+                title=title,
+                origin="МЦНМО",
+                source_url=MCCME_FREE_BOOKS,
+                authors=authors,
+                year=year,
+                publisher=publisher,
+                language="ru",
+                venue_type="publisher-library",
+                pdf_candidates=[pdf],
+                label=kind_label(text) or "Учебное пособие",
+            )
+        )
     return candidates
 
 
@@ -1713,7 +3082,9 @@ def parse_yandex_xml(raw: bytes) -> list[WebHit]:
     if error is not None:
         if error.get("code") == "15":
             return []
-        raise SourceUnavailable(f"Yandex Search: {clean(error.text)} (код {error.get('code')})")
+        raise SourceUnavailable(
+            f"Yandex Search: {clean(error.text)} (код {error.get('code')})"
+        )
     hits = []
     for doc in root.iter("doc"):
         url = clean(doc.findtext("url"))
@@ -1721,10 +3092,19 @@ def parse_yandex_xml(raw: bytes) -> list[WebHit]:
             continue
         title_node = doc.find("title")
         title = clean("".join(title_node.itertext())) if title_node is not None else ""
-        passages = tuple(clean("".join(node.itertext())) for node in doc.iter("passage"))
+        passages = tuple(
+            clean("".join(node.itertext())) for node in doc.iter("passage")
+        )
         headline = clean(doc.findtext("headline"))
-        hits.append(WebHit(url, clean(doc.findtext("domain")) or host_of(url), title,
-                           clean(doc.findtext("mime-type")).lower(), passages + ((headline,) if headline else ())))
+        hits.append(
+            WebHit(
+                url,
+                clean(doc.findtext("domain")) or host_of(url),
+                title,
+                clean(doc.findtext("mime-type")).lower(),
+                passages + ((headline,) if headline else ()),
+            )
+        )
     return hits
 
 
@@ -1733,14 +3113,27 @@ async def yandex_web_search(ctx: SearchContext, text: str) -> list[WebHit]:
         return []
     ctx.yandex_budget[0] -= 1
     body = {
-        "query": {"searchType": "SEARCH_TYPE_RU", "queryText": text[:400], "familyMode": "FAMILY_MODE_STRICT",
-                  "page": "0", "fixTypoMode": "FIX_TYPO_MODE_OFF"},
-        "groupSpec": {"groupMode": "GROUP_MODE_FLAT", "groupsOnPage": "20", "docsInGroup": "1"},
-        "maxPassages": "2", "l10n": "LOCALIZATION_RU", "folderId": ctx.config.yandex_folder_id,
+        "query": {
+            "searchType": "SEARCH_TYPE_RU",
+            "queryText": text[:400],
+            "familyMode": "FAMILY_MODE_STRICT",
+            "page": "0",
+            "fixTypoMode": "FIX_TYPO_MODE_OFF",
+        },
+        "groupSpec": {
+            "groupMode": "GROUP_MODE_FLAT",
+            "groupsOnPage": "20",
+            "docsInGroup": "1",
+        },
+        "maxPassages": "2",
+        "l10n": "LOCALIZATION_RU",
+        "folderId": ctx.config.yandex_folder_id,
         "responseFormat": "FORMAT_XML",
     }
     headers = {"Authorization": f"Api-Key {ctx.config.yandex_search_api_key}"}
-    response = await ctx.http.request("POST", YANDEX_WEB_SEARCH, json=body, api=True, headers=headers)
+    response = await ctx.http.request(
+        "POST", YANDEX_WEB_SEARCH, json=body, api=True, headers=headers
+    )
     response.raise_for_status()
     raw = response.json().get("rawData") or ""
     try:
@@ -1772,10 +3165,20 @@ async def search_yandex_textbooks(ctx: SearchContext) -> list[Candidate]:
     profile = ctx.profile
     requests: list[tuple[str, bool]] = []
     for book in profile.catalog[:2]:
-        requests += [(query, False) for query in site_queries(f"{book.title} {book.surnames}", list(EBS_DOMAINS), pdf=False)[:1]]
+        requests += [
+            (query, False)
+            for query in site_queries(
+                f"{book.title} {book.surnames}", list(EBS_DOMAINS), pdf=False
+            )[:1]
+        ]
     for query in profile.textbook_queries[:2]:
-        requests += [(item, True) for item in site_queries(query, EDU_DOMAINS, pdf=True)[:1]]
-    results = await asyncio.gather(*(yandex_web_search(ctx, query) for query, _ in requests), return_exceptions=True)
+        requests += [
+            (item, True) for item in site_queries(query, EDU_DOMAINS, pdf=True)[:1]
+        ]
+    results = await asyncio.gather(
+        *(yandex_web_search(ctx, query) for query, _ in requests),
+        return_exceptions=True,
+    )
     candidates: list[Candidate] = []
     seen: set[str] = set()
     for result in results:
@@ -1788,44 +3191,93 @@ async def search_yandex_textbooks(ctx: SearchContext) -> list[Candidate]:
             if not key or key in seen or blocked_reason(hit.url):
                 continue
             seen.add(key)
-            title = re.sub(r"\s+[—|-]\s+[^—|-]{2,40}$", "", hit.title).strip() or hit.title
-            ebs_name = next((name for domain, name in EBS_DOMAINS.items() if domain_in(host, [domain])), "")
+            title = (
+                re.sub(r"\s+[—|-]\s+[^—|-]{2,40}$", "", hit.title).strip() or hit.title
+            )
+            ebs_name = next(
+                (
+                    name
+                    for domain, name in EBS_DOMAINS.items()
+                    if domain_in(host, [domain])
+                ),
+                "",
+            )
             if ebs_name:
-                candidates.append(Candidate(kind="textbook", title=title, origin=f"ЭБС {ebs_name}", source_url=hit.url,
-                                            body=" ".join(hit.passages), ebs=ebs_name, venue_type="ebs",
-                                            enrich={"ebs"}))
-            elif domain_in(host, EDU_DOMAINS) and (hit.mime == "pdf" or url_extension(hit.url) == ".pdf"):
-                candidates.append(Candidate(kind="textbook", title=title, origin=f"Репозиторий {host}",
-                                            source_url=hit.url, body=" ".join(hit.passages), venue_type="repository",
-                                            pdf_candidates=[hit.url], enrich={"pdf_front"}))
+                candidates.append(
+                    Candidate(
+                        kind="textbook",
+                        title=title,
+                        origin=f"ЭБС {ebs_name}",
+                        source_url=hit.url,
+                        body=" ".join(hit.passages),
+                        ebs=ebs_name,
+                        venue_type="ebs",
+                        enrich={"ebs"},
+                    )
+                )
+            elif domain_in(host, EDU_DOMAINS) and (
+                hit.mime == "pdf" or url_extension(hit.url) == ".pdf"
+            ):
+                candidates.append(
+                    Candidate(
+                        kind="textbook",
+                        title=title,
+                        origin=f"Репозиторий {host}",
+                        source_url=hit.url,
+                        body=" ".join(hit.passages),
+                        venue_type="repository",
+                        pdf_candidates=[hit.url],
+                        enrich={"pdf_front"},
+                    )
+                )
     return candidates
 
 
 async def enrich_ebs(ctx: SearchContext, candidate: Candidate) -> None:
-    page = parse_html(await ctx.http.get_text(candidate.source_url), candidate.source_url)
+    page = parse_html(
+        await ctx.http.get_text(candidate.source_url), candidate.source_url
+    )
     books = jsonld_objects(page, {"Book"})
     if books:
         book = books[0]
         candidate.title = clean(book.get("name")) or candidate.title
         authors = book.get("author") or []
         authors = authors if isinstance(authors, list) else [authors]
-        candidate.authors = [clean(a.get("name") if isinstance(a, dict) else a) for a in authors if a][:6] or candidate.authors
+        candidate.authors = [
+            clean(a.get("name") if isinstance(a, dict) else a) for a in authors if a
+        ][:6] or candidate.authors
         publisher = book.get("publisher")
-        candidate.publisher = clean(publisher.get("name") if isinstance(publisher, dict) else publisher) or candidate.publisher
+        candidate.publisher = (
+            clean(publisher.get("name") if isinstance(publisher, dict) else publisher)
+            or candidate.publisher
+        )
         candidate.isbn = valid_isbn(str(book.get("isbn") or "")) or candidate.isbn
         candidate.year = _int(book.get("datePublished")) or candidate.year
         candidate.abstract = clean(book.get("description"))[:1500] or candidate.abstract
-    candidate.title = page.first("citation_title", "og:title") or page.h1 or candidate.title
-    candidate.authors = candidate.authors or page.all("citation_author")[:6] or page.all("book:author")[:6]
-    candidate.isbn = candidate.isbn or valid_isbn(page.first("citation_isbn", "book:isbn"))
-    candidate.year = candidate.year or _int(page.first("citation_publication_date", "book:release_date"))
+    candidate.title = (
+        page.first("citation_title", "og:title") or page.h1 or candidate.title
+    )
+    candidate.authors = (
+        candidate.authors
+        or page.all("citation_author")[:6]
+        or page.all("book:author")[:6]
+    )
+    candidate.isbn = candidate.isbn or valid_isbn(
+        page.first("citation_isbn", "book:isbn")
+    )
+    candidate.year = candidate.year or _int(
+        page.first("citation_publication_date", "book:release_date")
+    )
     candidate.publisher = candidate.publisher or page.first("citation_publisher")
     front = parse_front_matter(page.text[:30000])
     candidate.isbn = candidate.isbn or front.isbn
     candidate.year = candidate.year or front.year
     candidate.publisher = candidate.publisher or front.publisher
     candidate.grif = candidate.grif or front.grif
-    candidate.udc, candidate.bbk = candidate.udc or front.udc, candidate.bbk or front.bbk
+    candidate.udc, candidate.bbk = (
+        candidate.udc or front.udc,
+        candidate.bbk or front.bbk,
+    )
     candidate.authors = candidate.authors or front.authors
     candidate.label = candidate.label or kind_label(page.text[:6000])
     candidate.body = page.text[:6000]
@@ -1838,17 +3290,33 @@ async def enrich_pdf_front(ctx: SearchContext, candidate: Candidate) -> None:
         if not check.ok:
             candidate.reason = check.reason
             continue
-        candidate.pdf_url, candidate.pdf_size, candidate.pdf_fingerprint = url, check.size, check.fingerprint
+        candidate.pdf_url, candidate.pdf_size, candidate.pdf_fingerprint = (
+            url,
+            check.size,
+            check.fingerprint,
+        )
         if check.content is None:
             return
         text, info = pdf_front_text(check.content)
         front = parse_front_matter(text)
         meta_title = info.get("title", "")
-        if meta_title and len(meta_title) > 8 and not re.search(r"microsoft|untitled|\.docx?|\.tex|без имени",
-                                                                meta_title, re.IGNORECASE):
+        if (
+            meta_title
+            and len(meta_title) > 8
+            and not re.search(
+                r"microsoft|untitled|\.docx?|\.tex|без имени", meta_title, re.IGNORECASE
+            )
+        ):
             candidate.title = meta_title
-        candidate.authors = candidate.authors or front.authors or \
-            [clean(name) for name in re.split(r"[;,]| and ", info.get("author", "")) if len(clean(name)) > 3][:6]
+        candidate.authors = (
+            candidate.authors
+            or front.authors
+            or [
+                clean(name)
+                for name in re.split(r"[;,]| and ", info.get("author", ""))
+                if len(clean(name)) > 3
+            ][:6]
+        )
         candidate.publisher = candidate.publisher or front.publisher
         candidate.year = candidate.year or front.year
         candidate.isbn, candidate.udc, candidate.bbk = front.isbn, front.udc, front.bbk
@@ -1856,7 +3324,9 @@ async def enrich_pdf_front(ctx: SearchContext, candidate: Candidate) -> None:
         candidate.doi = candidate.doi or front.doi
         candidate.label = candidate.label or front.label
         candidate.body = clean(text)[:8000]
-        candidate.language = "ru" if has_cyrillic(text[:3000] or candidate.title) else "en"
+        candidate.language = (
+            "ru" if has_cyrillic(text[:3000] or candidate.title) else "en"
+        )
         return
 
 
@@ -1866,28 +3336,52 @@ _POSITIVE = frozenset(stem(word) for word in POSITIVE_WORDS)
 
 def relevance(profile: TopicProfile, candidate: Candidate) -> float:
     if candidate.kind == "article" and profile.phrases:
-        texts = [candidate.title, candidate.abstract, *candidate.keywords, candidate.body[:6000]]
+        texts = [
+            candidate.title,
+            candidate.abstract,
+            *candidate.keywords,
+            candidate.body[:6000],
+        ]
         phrases = (*profile.phrases, phrase_stems(profile.topic))
         streams = [tuple(stems(text)) for text in texts if text]
-        if not any(phrase and stream[offset:offset + len(phrase)] == phrase
-                   for stream in streams for phrase in phrases for offset in range(len(stream))):
+        if not any(
+            phrase and stream[offset : offset + len(phrase)] == phrase
+            for stream in streams
+            for phrase in phrases
+            for offset in range(len(stream))
+        ):
             return 0.0
     title = stem_set(candidate.title)
-    body = stem_set(" ".join([candidate.abstract, " ".join(candidate.keywords), candidate.body[:6000]]))
+    body = stem_set(
+        " ".join(
+            [candidate.abstract, " ".join(candidate.keywords), candidate.body[:6000]]
+        )
+    )
     everything = title | body
     core = profile.topic_stems
     cover_title = len(core & title) / len(core) if core else 0.0
     cover_all = len(core & everything) / len(core) if core else 0.0
     phrase_title = any(set(phrase) <= title for phrase in profile.phrases)
     phrase_body = any(set(phrase) <= everything for phrase in profile.phrases)
-    topical = max(cover_title, 0.85 * cover_all, 0.9 if phrase_title else 0.0, 0.7 if phrase_body else 0.0)
+    topical = max(
+        cover_title,
+        0.85 * cover_all,
+        0.9 if phrase_title else 0.0,
+        0.7 if phrase_body else 0.0,
+    )
     # Первая «широкая» формулировка — ближайшая к теме (для TD это «обучение с подкреплением»).
     for position, phrase in enumerate(profile.broad_phrases):
         specific = position == 0
         if set(phrase) <= title:
-            topical = max(topical, (0.75 if specific else 0.6) if candidate.kind == "textbook" else 0.4)
+            topical = max(
+                topical,
+                (0.75 if specific else 0.6) if candidate.kind == "textbook" else 0.4,
+            )
         elif set(phrase) <= everything:
-            topical = max(topical, (0.55 if specific else 0.5) if candidate.kind == "textbook" else 0.35)
+            topical = max(
+                topical,
+                (0.55 if specific else 0.5) if candidate.kind == "textbook" else 0.35,
+            )
     disc = profile.discipline_stems
     discipline_cover = len(disc & everything) / len(disc) if disc else 0.0
     return round(min(1.0, 0.8 * topical + 0.2 * discipline_cover), 3)
@@ -1895,17 +3389,36 @@ def relevance(profile: TopicProfile, candidate: Candidate) -> float:
 
 def domain_rejection(candidate: Candidate) -> str:
     field_text = normalise(candidate.field_of_study)
-    allowed = ("computer", "mathemat", "engineering", "decision", "physics", "компьютер", "математ", "информац",
-               "техни", "физик", "механик")
-    if field_text and any(marker in field_text for marker in FORBIDDEN_FIELDS) \
-            and not any(marker in field_text for marker in allowed):
+    allowed = (
+        "computer",
+        "mathemat",
+        "engineering",
+        "decision",
+        "physics",
+        "компьютер",
+        "математ",
+        "информац",
+        "техни",
+        "физик",
+        "механик",
+    )
+    if (
+        field_text
+        and any(marker in field_text for marker in FORBIDDEN_FIELDS)
+        and not any(marker in field_text for marker in allowed)
+    ):
         return f"нецелевая область знаний: {candidate.field_of_study}"
-    words = stem_set(" ".join([candidate.title, candidate.abstract, " ".join(candidate.keywords)]))
+    words = stem_set(
+        " ".join([candidate.title, candidate.abstract, " ".join(candidate.keywords)])
+    )
     negative = words & _NEGATIVE
     positive = words & _POSITIVE
     if len(negative) >= 2 and len(negative) > len(positive):
         return "нецелевая предметная область (медицина/экономика/право/педагогика)"
-    if stem_set(candidate.title) & _NEGATIVE and not stem_set(candidate.title) & _POSITIVE:
+    if (
+        stem_set(candidate.title) & _NEGATIVE
+        and not stem_set(candidate.title) & _POSITIVE
+    ):
         return "в названии нецелевая предметная область"
     return ""
 
@@ -1920,15 +3433,32 @@ def article_evidence(candidate: Candidate) -> list[str]:
         evidence.append(f"УДК {candidate.udc}")
     elif candidate.bbk:
         evidence.append(f"ББК {candidate.bbk}")
-    if candidate.venue and candidate.year and (candidate.volume or candidate.issue or candidate.pages):
-        details = ", ".join(part for part in (
-            f"т. {candidate.volume}" if candidate.volume else "", f"№ {candidate.issue}" if candidate.issue else "",
-            f"с. {candidate.pages}" if candidate.pages else "") if part)
+    if (
+        candidate.venue
+        and candidate.year
+        and (candidate.volume or candidate.issue or candidate.pages)
+    ):
+        details = ", ".join(
+            part
+            for part in (
+                f"т. {candidate.volume}" if candidate.volume else "",
+                f"№ {candidate.issue}" if candidate.issue else "",
+                f"с. {candidate.pages}" if candidate.pages else "",
+            )
+            if part
+        )
         evidence.append(f"«{candidate.venue}», {candidate.year}, {details}")
     if (candidate.citations or 0) > 0:
         evidence.append(f"цитирований: {candidate.citations}")
     elif any(ACADEMIC_AFFILIATION.search(name) for name in candidate.affiliations):
-        evidence.append("аффилиация: " + next(name for name in candidate.affiliations if ACADEMIC_AFFILIATION.search(name)))
+        evidence.append(
+            "аффилиация: "
+            + next(
+                name
+                for name in candidate.affiliations
+                if ACADEMIC_AFFILIATION.search(name)
+            )
+        )
     return evidence
 
 
@@ -1945,7 +3475,9 @@ def textbook_evidence(candidate: Candidate) -> list[str]:
     if candidate.grif:
         evidence.append("гриф: " + candidate.grif[:120])
     if candidate.udc or candidate.bbk:
-        evidence.append(("УДК " + candidate.udc) if candidate.udc else ("ББК " + candidate.bbk))
+        evidence.append(
+            ("УДК " + candidate.udc) if candidate.udc else ("ББК " + candidate.bbk)
+        )
     if candidate.catalog_key:
         evidence.append("фундаментальный учебник из каталога")
     if candidate.ebs:
@@ -1962,7 +3494,9 @@ def verification_failure(candidate: Candidate) -> str:
         return ""
     if not candidate.authors:
         return "у учебника не указаны авторы"
-    if not ((candidate.publisher and candidate.year) or candidate.isbn or candidate.grif):
+    if not (
+        (candidate.publisher and candidate.year) or candidate.isbn or candidate.grif
+    ):
         return "нет издательства и года, ISBN или грифа"
     if not candidate.pdf_url and not candidate.ebs and not candidate.doi:
         return "нет проверенного PDF или карточки ЭБС"
@@ -1972,14 +3506,21 @@ def verification_failure(candidate: Candidate) -> str:
 def score(candidate: Candidate, profile: TopicProfile) -> dict[str, float]:
     current = date.today().year
     recency = 0.0
-    if profile.area == "math" or candidate.catalog_key:
-        recency = 0.2
-    elif candidate.year and MODERN_SINCE <= candidate.year <= current:
+    if (
+        profile.area == "math"
+        or candidate.catalog_key
+        or candidate.year
+        and MODERN_SINCE <= candidate.year <= current
+    ):
         recency = 0.2
     elif candidate.year and 2010 <= candidate.year < MODERN_SINCE:
         recency = 0.1
-    parts = {"pdf": 0.3 if candidate.pdf_url else 0.0, "verification": 0.3,
-             "relevance": round(0.2 * candidate.relevance, 3), "recency": recency}
+    parts = {
+        "pdf": 0.3 if candidate.pdf_url else 0.0,
+        "verification": 0.3,
+        "relevance": round(0.2 * candidate.relevance, 3),
+        "recency": recency,
+    }
     parts["total"] = round(min(1.0, sum(parts.values())), 3)
     return parts
 
@@ -1987,7 +3528,11 @@ def score(candidate: Candidate, profile: TopicProfile) -> dict[str, float]:
 def badge(candidate: Candidate) -> str:
     parts: list[str] = []
     if candidate.kind == "article":
-        indexes = [name for name in ("ВАК", "RSCI", "РИНЦ", "Scopus", "Web of Science", "ESCI") if name in candidate.labels]
+        indexes = [
+            name
+            for name in ("ВАК", "RSCI", "РИНЦ", "Scopus", "Web of Science", "ESCI")
+            if name in candidate.labels
+        ]
         if indexes:
             parts.append("Журнал " + " / ".join(indexes))
         elif candidate.origin in TRUSTED_DOI_PREFIXES.values():
@@ -2021,14 +3566,37 @@ def badge(candidate: Candidate) -> str:
 
 def merge_candidates(primary: Candidate, other: Candidate) -> Candidate:
     """Объединить сведения об одном издании, найденном в разных источниках."""
-    for name in ("venue", "publisher", "abstract", "body", "doi", "edn", "udc", "bbk", "isbn", "volume", "issue",
-                 "pages", "venue_type", "field_of_study", "grif", "label", "ebs", "catalog_key", "language"):
+    for name in (
+        "venue",
+        "publisher",
+        "abstract",
+        "body",
+        "doi",
+        "edn",
+        "udc",
+        "bbk",
+        "isbn",
+        "volume",
+        "issue",
+        "pages",
+        "venue_type",
+        "field_of_study",
+        "grif",
+        "label",
+        "ebs",
+        "catalog_key",
+        "language",
+    ):
         if not getattr(primary, name) and getattr(other, name):
             setattr(primary, name, getattr(other, name))
     primary.year = primary.year or other.year
     primary.authors = primary.authors or other.authors
     primary.keywords = primary.keywords or other.keywords
-    primary.citations = max(primary.citations or 0, other.citations or 0) or primary.citations or other.citations
+    primary.citations = (
+        max(primary.citations or 0, other.citations or 0)
+        or primary.citations
+        or other.citations
+    )
     primary.affiliations = _unique([*primary.affiliations, *other.affiliations])[:8]
     primary.labels |= other.labels
     primary.peer_reviewed = primary.peer_reviewed or other.peer_reviewed
@@ -2036,7 +3604,11 @@ def merge_candidates(primary: Candidate, other: Candidate) -> Candidate:
     primary.enrich |= other.enrich
     if other.origin not in primary.origin:
         primary.origin = f"{primary.origin} + {other.origin}"
-    if "cyberleninka" in other.enrich and "cyberleninka.ru" not in primary.source_url and not primary.doi:
+    if (
+        "cyberleninka" in other.enrich
+        and "cyberleninka.ru" not in primary.source_url
+        and not primary.doi
+    ):
         primary.source_url = other.source_url
     return primary
 
@@ -2058,7 +3630,9 @@ def same_work(first: Candidate, second: Candidate) -> bool:
     return len(shorter) >= 12 and longer.startswith(shorter) and bool(authors - {""})
 
 
-def deduplicate(candidates: Iterable[Candidate], *, merge: bool = False) -> list[Candidate]:
+def deduplicate(
+    candidates: Iterable[Candidate], *, merge: bool = False
+) -> list[Candidate]:
     kept: list[Candidate] = []
     for candidate in candidates:
         twin = next((item for item in kept if same_work(item, candidate)), None)
@@ -2070,14 +3644,32 @@ def deduplicate(candidates: Iterable[Candidate], *, merge: bool = False) -> list
 
 
 def to_source(candidate: Candidate) -> LiteratureSource:
-    venue = candidate.venue if candidate.kind == "article" else (candidate.publisher or candidate.venue)
+    venue = (
+        candidate.venue
+        if candidate.kind == "article"
+        else (candidate.publisher or candidate.venue)
+    )
     return LiteratureSource(
-        title=candidate.title, authors=list(candidate.authors), type=candidate.kind, year=candidate.year,
-        publisher_or_journal=venue, verification_badge=badge(candidate), pdf_url=candidate.pdf_url or None,
-        source_url=candidate.source_url, relevance_score=candidate.score, doi=candidate.doi,
-        isbn=format_isbn(candidate.isbn) if candidate.isbn else "", udc=candidate.udc,
-        language=candidate.language or ("ru" if has_cyrillic(candidate.title) else "en"), origin=candidate.origin,
-        evidence=tuple(article_evidence(candidate) if candidate.kind == "article" else textbook_evidence(candidate)),
+        title=candidate.title,
+        authors=list(candidate.authors),
+        type=candidate.kind,
+        year=candidate.year,
+        publisher_or_journal=venue,
+        verification_badge=badge(candidate),
+        pdf_url=candidate.pdf_url or None,
+        source_url=candidate.source_url,
+        relevance_score=candidate.score,
+        doi=candidate.doi,
+        isbn=format_isbn(candidate.isbn) if candidate.isbn else "",
+        udc=candidate.udc,
+        language=candidate.language
+        or ("ru" if has_cyrillic(candidate.title) else "en"),
+        origin=candidate.origin,
+        evidence=tuple(
+            article_evidence(candidate)
+            if candidate.kind == "article"
+            else textbook_evidence(candidate)
+        ),
         score_breakdown=dict(candidate.breakdown),
     )
 
@@ -2088,73 +3680,132 @@ LlmExpander = Callable[[str, str], Awaitable[list[str]]]
 class LiteratureParser:
     """Подбор литературы. Использование: `async with LiteratureParser() as parser: await parser.find(...)`."""
 
-    def __init__(self, config: ParserConfig | None = None, *, transport: httpx.AsyncBaseTransport | None = None,
-                 llm_expander: LlmExpander | None = None) -> None:
+    def __init__(
+        self,
+        config: ParserConfig | None = None,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+        llm_expander: LlmExpander | None = None,
+    ) -> None:
         self.config = config or ParserConfig.from_env()
         self.http = Http(self.config, transport)
         self.validator = PdfValidator(self.http, self.config)
         self.llm_expander = llm_expander if self.config.use_llm else None
 
-    async def __aenter__(self) -> "LiteratureParser":
+    async def __aenter__(self) -> Self:
         return self
 
-    async def __aexit__(self, *_: Any) -> None:
+    async def __aexit__(self, *_: object) -> None:
         await self.aclose()
 
     async def aclose(self) -> None:
         await self.http.aclose()
 
-    async def find_many(self, items: Sequence[tuple[str, str]]) -> list[TopicLiterature]:
+    async def find_many(
+        self, items: Sequence[tuple[str, str]]
+    ) -> list[TopicLiterature]:
         """items — пары (тема, дисциплина)."""
         limit = asyncio.Semaphore(self.config.topic_concurrency)
 
         async def run(topic: str, discipline: str) -> TopicLiterature:
             async with limit:
                 try:
-                    return await asyncio.wait_for(self.find(topic, discipline), self.config.source_timeout * 2)
+                    return await asyncio.wait_for(
+                        self.find(topic, discipline), self.config.source_timeout * 2
+                    )
                 except (TimeoutError, httpx.HTTPError, SourceUnavailable, ValueError):
-                    return TopicLiterature(discipline, topic, [], [], unavailable=["Поиск литературы"])
+                    return TopicLiterature(
+                        discipline, topic, [], [], unavailable=["Поиск литературы"]
+                    )
 
-        return list(await asyncio.gather(*(run(topic, discipline) for topic, discipline in items)))
+        return list(
+            await asyncio.gather(
+                *(run(topic, discipline) for topic, discipline in items)
+            )
+        )
 
     async def find(self, topic: str, discipline: str) -> TopicLiterature:
         unavailable: list[str] = []
         extra: list[str] = []
         if self.llm_expander is not None:
             try:
-                extra = list(await asyncio.wait_for(self.llm_expander(topic, discipline), 30))
+                extra = list(
+                    await asyncio.wait_for(self.llm_expander(topic, discipline), 30)
+                )
             except Exception as error:  # noqa: BLE001 - расширение запросов необязательно
                 logger.warning("LLM-расширение запросов недоступно: %s", error)
                 unavailable.append("LLM: расширение запросов")
         profile = build_profile(topic, discipline, extra)
-        ctx = SearchContext(self.http, self.config, profile, self.validator, [self.config.yandex_max_requests])
+        ctx = SearchContext(
+            self.http,
+            self.config,
+            profile,
+            self.validator,
+            [self.config.yandex_max_requests],
+        )
         rejected: list[dict[str, str]] = []
         found = await self._gather(self._russian_tasks(ctx), unavailable)
         accepted = await self._evaluate(ctx, found, rejected)
         selected = self._select(accepted)
-        if self.config.english_fallback and sum(c.kind == "article" for c in selected) < 2:
+        if (
+            self.config.english_fallback
+            and sum(c.kind == "article" for c in selected) < 2
+        ):
             more = await self._gather(self._english_tasks(ctx), unavailable)
-            accepted = deduplicate(sorted([*accepted, *await self._evaluate(ctx, more, rejected)],
-                                          key=self._rank, reverse=True))
+            accepted = deduplicate(
+                sorted(
+                    [*accepted, *await self._evaluate(ctx, more, rejected)],
+                    key=self._rank,
+                    reverse=True,
+                )
+            )
             selected = self._select(accepted)
-        queries = _unique([*profile.queries, *profile.article_queries_ru, *profile.article_queries_en,
-                           *profile.textbook_queries])
-        return TopicLiterature(discipline, topic, queries, [to_source(c) for c in selected],
-                               _unique(unavailable), rejected)
+        queries = _unique(
+            [
+                *profile.queries,
+                *profile.article_queries_ru,
+                *profile.article_queries_en,
+                *profile.textbook_queries,
+            ]
+        )
+        return TopicLiterature(
+            discipline,
+            topic,
+            queries,
+            [to_source(c) for c in selected],
+            _unique(unavailable),
+            rejected,
+        )
 
-    def _russian_tasks(self, ctx: SearchContext) -> list[tuple[str, Awaitable[list[Candidate]]]]:
+    def _russian_tasks(
+        self, ctx: SearchContext
+    ) -> list[tuple[str, Awaitable[list[Candidate]]]]:
         profile = ctx.profile
         tasks: list[tuple[str, Awaitable[list[Candidate]]]] = []
         for query in profile.article_queries_ru[:3]:
             tasks.append(("OpenAlex", search_openalex(ctx, query, language="ru")))
             tasks.append(("Crossref", search_crossref(ctx, query)))
             tasks.append(("КиберЛенинка", search_cyberleninka(ctx, query)))
-        prefixes = (*MATH_PREFIXES, *IT_PREFIXES) if profile.area == "math" else (*IT_PREFIXES, *MATH_PREFIXES)
+        prefixes = (
+            (*MATH_PREFIXES, *IT_PREFIXES)
+            if profile.area == "math"
+            else (*IT_PREFIXES, *MATH_PREFIXES)
+        )
         for prefix in prefixes:
             for query in profile.article_queries_ru[:2]:
-                tasks.append((TRUSTED_DOI_PREFIXES[prefix], search_crossref(ctx, query, prefix=prefix)))
+                tasks.append(
+                    (
+                        TRUSTED_DOI_PREFIXES[prefix],
+                        search_crossref(ctx, query, prefix=prefix),
+                    )
+                )
         for query in profile.textbook_queries[:2]:
-            tasks.append(("OpenAlex: книги", search_openalex(ctx, query, language="ru", kind="textbook")))
+            tasks.append(
+                (
+                    "OpenAlex: книги",
+                    search_openalex(ctx, query, language="ru", kind="textbook"),
+                )
+            )
         tasks.append(("МЦНМО", search_mccme(ctx)))
         if self.config.yandex_search_enabled:
             tasks.append(("Yandex Search: вузы и ЭБС", search_yandex_textbooks(ctx)))
@@ -2163,22 +3814,38 @@ class LiteratureParser:
                 tasks.append(("Semantic Scholar", search_semantic_scholar(ctx, query)))
         return tasks
 
-    def _english_tasks(self, ctx: SearchContext) -> list[tuple[str, Awaitable[list[Candidate]]]]:
+    def _english_tasks(
+        self, ctx: SearchContext
+    ) -> list[tuple[str, Awaitable[list[Candidate]]]]:
         tasks: list[tuple[str, Awaitable[list[Candidate]]]] = []
         for query in ctx.profile.article_queries_en[:2]:
             tasks.append(("OpenAlex (en)", search_openalex(ctx, query, language="en")))
-            tasks.append(("Crossref (en)", search_crossref(ctx, query, russian_only=False)))
+            tasks.append(
+                ("Crossref (en)", search_crossref(ctx, query, russian_only=False))
+            )
             if self.config.semantic_scholar_enabled:
                 tasks.append(("Semantic Scholar", search_semantic_scholar(ctx, query)))
         return tasks
 
-    async def _gather(self, tasks: list[tuple[str, Awaitable[list[Candidate]]]],
-                      unavailable: list[str]) -> list[Candidate]:
-        async def guarded(label: str, task: Awaitable[list[Candidate]]) -> list[Candidate]:
+    async def _gather(
+        self,
+        tasks: list[tuple[str, Awaitable[list[Candidate]]]],
+        unavailable: list[str],
+    ) -> list[Candidate]:
+        async def guarded(
+            label: str, task: Awaitable[list[Candidate]]
+        ) -> list[Candidate]:
             try:
                 return await asyncio.wait_for(task, self.config.source_timeout)
-            except (httpx.HTTPError, asyncio.TimeoutError, SourceUnavailable, ValueError, KeyError, TypeError,
-                    ElementTree.ParseError) as error:
+            except (
+                TimeoutError,
+                httpx.HTTPError,
+                SourceUnavailable,
+                ValueError,
+                KeyError,
+                TypeError,
+                ElementTree.ParseError,
+            ) as error:
                 logger.info("%s недоступен: %s", label, error)
                 unavailable.append(label)
                 return []
@@ -2188,37 +3855,71 @@ class LiteratureParser:
 
     @staticmethod
     def _rank(candidate: Candidate) -> tuple:
-        return (candidate.score, candidate.language == "ru" or has_cyrillic(candidate.title),
-                bool(candidate.pdf_url), candidate.year or 0)
+        return (
+            candidate.score,
+            candidate.language == "ru" or has_cyrillic(candidate.title),
+            bool(candidate.pdf_url),
+            candidate.year or 0,
+        )
 
-    async def _evaluate(self, ctx: SearchContext, candidates: list[Candidate],
-                        rejected: list[dict[str, str]]) -> list[Candidate]:
+    async def _evaluate(
+        self,
+        ctx: SearchContext,
+        candidates: list[Candidate],
+        rejected: list[dict[str, str]],
+    ) -> list[Candidate]:
         profile = ctx.profile
 
         def reject(candidate: Candidate, reason: str) -> None:
-            rejected.append({"title": candidate.title[:200], "url": candidate.source_url,
-                             "origin": candidate.origin, "reason": reason})
+            rejected.append(
+                {
+                    "title": candidate.title[:200],
+                    "url": candidate.source_url,
+                    "origin": candidate.origin,
+                    "reason": reason,
+                }
+            )
 
         screened = []
         for candidate in candidates:
             reason = blocked_reason(candidate.source_url) or (
                 "внутренний файл без библиографического описания"
-                if looks_like_filename(candidate.title) and is_internal_file(candidate.title) else "")
-            candidate.pdf_candidates = [url for url in candidate.pdf_candidates if not blocked_reason(url)]
+                if looks_like_filename(candidate.title)
+                and is_internal_file(candidate.title)
+                else ""
+            )
+            candidate.pdf_candidates = [
+                url for url in candidate.pdf_candidates if not blocked_reason(url)
+            ]
             if not reason:
                 reason = domain_rejection(candidate)
             if not reason:
                 candidate.relevance = relevance(profile, candidate)
-                if candidate.relevance < 0.5 and not (candidate.enrich & {"pdf_front", "ebs"} and candidate.relevance >= 0.3):
+                if candidate.relevance < 0.5 and not (
+                    candidate.enrich & {"pdf_front", "ebs"}
+                    and candidate.relevance >= 0.3
+                ):
                     reason = f"низкая релевантность теме ({candidate.relevance:.2f})"
             if reason:
                 reject(candidate, reason)
             else:
                 screened.append(candidate)
-        screened.sort(key=lambda c: (c.relevance, c.language == "ru", bool(c.doi), c.citations or 0), reverse=True)
+        screened.sort(
+            key=lambda c: (
+                c.relevance,
+                c.language == "ru",
+                bool(c.doi),
+                c.citations or 0,
+            ),
+            reverse=True,
+        )
         unique = deduplicate(screened, merge=True)
-        articles = [c for c in unique if c.kind == "article"][:self.config.articles_to_verify]
-        textbooks = [c for c in unique if c.kind == "textbook"][:self.config.textbooks_to_verify]
+        articles = [c for c in unique if c.kind == "article"][
+            : self.config.articles_to_verify
+        ]
+        textbooks = [c for c in unique if c.kind == "textbook"][
+            : self.config.textbooks_to_verify
+        ]
         await asyncio.gather(*(self._enrich(ctx, c) for c in [*articles, *textbooks]))
         accepted = []
         for candidate in [*articles, *textbooks]:
@@ -2259,10 +3960,19 @@ class LiteratureParser:
             for url in candidate.pdf_candidates[:3]:
                 check = await ctx.validator.check(url)
                 if check.ok:
-                    candidate.pdf_url, candidate.pdf_size, candidate.pdf_fingerprint = url, check.size, check.fingerprint
+                    candidate.pdf_url, candidate.pdf_size, candidate.pdf_fingerprint = (
+                        url,
+                        check.size,
+                        check.fingerprint,
+                    )
                     break
-        if (self.config.deep_pdf_check and candidate.kind == "article" and candidate.pdf_url
-                and len(article_evidence(candidate)) < 2 and (candidate.pdf_size or 0) <= 15 * 1024 * 1024):
+        if (
+            self.config.deep_pdf_check
+            and candidate.kind == "article"
+            and candidate.pdf_url
+            and len(article_evidence(candidate)) < 2
+            and (candidate.pdf_size or 0) <= 15 * 1024 * 1024
+        ):
             check = await ctx.validator.check(candidate.pdf_url, full=True)
             if check.ok and check.content:
                 text, _ = pdf_front_text(check.content, pages=2)
@@ -2272,15 +3982,23 @@ class LiteratureParser:
                 candidate.doi = candidate.doi or front.doi
 
     def _select(self, accepted: list[Candidate]) -> list[Candidate]:
-        textbooks = [c for c in accepted if c.kind == "textbook"][:self.config.max_textbooks]
-        articles = [c for c in accepted if c.kind == "article"][:self.config.max_articles]
+        textbooks = [c for c in accepted if c.kind == "textbook"][
+            : self.config.max_textbooks
+        ]
+        articles = [c for c in accepted if c.kind == "article"][
+            : self.config.max_articles
+        ]
         return [*textbooks, *articles]
 
 
 def yandex_llm_expander(settings: dict[str, str] | None = None) -> LlmExpander:
     """Расширение запросов академической моделью University в Yandex AI Studio."""
-    schema = {"type": "object", "properties": {"terms": {"type": "array", "items": {"type": "string"}}},
-              "required": ["terms"], "additionalProperties": False}
+    schema = {
+        "type": "object",
+        "properties": {"terms": {"type": "array", "items": {"type": "string"}}},
+        "required": ["terms"],
+        "additionalProperties": False,
+    }
     instructions = (
         "Ты библиограф технического вуза. Для темы рабочей программы и дисциплины верни до восьми "
         "академических поисковых терминов: русские синонимы, англоязычные термины и ключевые методы темы. "
@@ -2290,19 +4008,38 @@ def yandex_llm_expander(settings: dict[str, str] | None = None) -> LlmExpander:
     async def expand(topic: str, discipline: str) -> list[str]:
         def call() -> str:
             from run_rpd import open_yandex, require_response_text, yandex_settings
+
             current = settings or yandex_settings()
-            model = current.get("YANDEX_MODEL_URI_UNIVERSITY") or f"gpt://{current['YANDEX_FOLDER_ID']}/aliceai-llm-flash"
+            model = (
+                current.get("YANDEX_MODEL_URI_UNIVERSITY")
+                or f"gpt://{current['YANDEX_FOLDER_ID']}/aliceai-llm-flash"
+            )
             with open_yandex(current, timeout=30) as client:
                 response = client.responses.create(
-                    model=model, instructions=instructions,
-                    input=json.dumps({"topic": topic, "discipline": discipline}, ensure_ascii=False),
-                    text={"format": {"type": "json_schema", "name": "literature_terms", "schema": schema, "strict": True}},
-                    max_output_tokens=300, store=False,
+                    model=model,
+                    instructions=instructions,
+                    input=json.dumps(
+                        {"topic": topic, "discipline": discipline}, ensure_ascii=False
+                    ),
+                    text={
+                        "format": {
+                            "type": "json_schema",
+                            "name": "literature_terms",
+                            "schema": schema,
+                            "strict": True,
+                        }
+                    },
+                    max_output_tokens=300,
+                    store=False,
                 )
                 return require_response_text(response)
 
         data = json.loads(await asyncio.to_thread(call))
-        return [clean(term) for term in data.get("terms", []) if isinstance(term, str) and 2 <= len(clean(term)) <= 80][:8]
+        return [
+            clean(term)
+            for term in data.get("terms", [])
+            if isinstance(term, str) and 2 <= len(clean(term)) <= 80
+        ][:8]
 
     return expand
 
@@ -2311,14 +4048,22 @@ LEARNING_TYPES = {"Books", "Crossref", "arXiv", "documentation", "Literature"}
 
 
 def bibliographic_description(source: LiteratureSource) -> str:
-    authors = ", ".join(source.authors[:4]) + (" и др." if len(source.authors) > 4 else "")
+    authors = ", ".join(source.authors[:4]) + (
+        " и др." if len(source.authors) > 4 else ""
+    )
     head = f"{authors}. {source.title}" if authors else source.title
     if source.type == "article":
-        text = f"{head} // {source.publisher_or_journal}" if source.publisher_or_journal else head
+        text = (
+            f"{head} // {source.publisher_or_journal}"
+            if source.publisher_or_journal
+            else head
+        )
         text += f". — {source.year}" if source.year else ""
         text += f". — DOI: {source.doi}" if source.doi else ""
     else:
-        text = head + (f". — {source.publisher_or_journal}" if source.publisher_or_journal else "")
+        text = head + (
+            f". — {source.publisher_or_journal}" if source.publisher_or_journal else ""
+        )
         text += f", {source.year}" if source.year else ""
         text += f". — ISBN {source.isbn}" if source.isbn else ""
     return clean(text) + "."
@@ -2328,9 +4073,13 @@ def literature_record(source: LiteratureSource):
     """SourceRecord типа Literature для реестра источников курса."""
     from domain.schemas import SourceRecord
 
-    lines = [f"Название: {source.title}", f"Библиографическое описание: {bibliographic_description(source)}",
-             f"Тип: {'учебник' if source.type == 'textbook' else 'научная статья'}",
-             f"Подтверждение: {source.verification_badge}", f"Страница: {source.source_url}"]
+    lines = [
+        f"Название: {source.title}",
+        f"Библиографическое описание: {bibliographic_description(source)}",
+        f"Тип: {'учебник' if source.type == 'textbook' else 'научная статья'}",
+        f"Подтверждение: {source.verification_badge}",
+        f"Страница: {source.source_url}",
+    ]
     if source.doi:
         lines.append(f"DOI: {source.doi}")
     if source.isbn:
@@ -2340,13 +4089,29 @@ def literature_record(source: LiteratureSource):
     lines.append(f"Оценка релевантности: {source.relevance_score:.2f}")
     content = "\n".join(lines)
     digest = hashlib.sha256(content.encode()).hexdigest()
-    key = "Literature-" + hashlib.sha256(f"Literature\n{source.source_url}\n{digest}".encode()).hexdigest()[:20]
-    return SourceRecord(source_id=key, source_type="Literature", url=source.source_url, title=source.title[:500],
-                        retrieved_at=datetime.now(timezone.utc), raw_hash=digest, content=content)
+    key = (
+        "Literature-"
+        + hashlib.sha256(
+            f"Literature\n{source.source_url}\n{digest}".encode()
+        ).hexdigest()[:20]
+    )
+    return SourceRecord(
+        source_id=key,
+        source_type="Literature",
+        url=source.source_url,
+        title=source.title[:500],
+        retrieved_at=datetime.now(UTC),
+        raw_hash=digest,
+        content=content,
+    )
 
 
 def _record_field(record: Any, name: str) -> str:
-    return str(record.get(name, "") if isinstance(record, dict) else getattr(record, name, "") or "")
+    return str(
+        record.get(name, "")
+        if isinstance(record, dict)
+        else getattr(record, name, "") or ""
+    )
 
 
 def is_junk_reference(reference: dict, sources: dict[str, Any]) -> bool:
@@ -2355,7 +4120,9 @@ def is_junk_reference(reference: dict, sources: dict[str, Any]) -> bool:
         return False
     if _record_field(record, "source_type") not in LEARNING_TYPES:
         return True
-    return is_internal_file(_record_field(record, "title")) or bool(blocked_reason(_record_field(record, "url")))
+    return is_internal_file(_record_field(record, "title")) or bool(
+        blocked_reason(_record_field(record, "url"))
+    )
 
 
 def clean_references(references: list[dict], sources: dict[str, Any]) -> list[dict]:
@@ -2364,10 +4131,17 @@ def clean_references(references: list[dict], sources: dict[str, Any]) -> list[di
     urls: set[str] = set()
     source_ids: set[str] = set()
     for reference in references:
-        if is_junk_reference(reference, sources) or reference["source_id"] in source_ids:
+        if (
+            is_junk_reference(reference, sources)
+            or reference["source_id"] in source_ids
+        ):
             continue
         record = sources.get(reference["source_id"])
-        title = _record_field(record, "title") if record is not None else reference.get("locator", "")
+        title = (
+            _record_field(record, "title")
+            if record is not None
+            else reference.get("locator", "")
+        )
         url = url_key(_record_field(record, "url")) if record else ""
         if (url and url in urls) or any(similar_titles(title, seen) for seen in titles):
             continue
@@ -2380,13 +4154,24 @@ def clean_references(references: list[dict], sources: dict[str, Any]) -> list[di
 
 
 def literature_reference(source: LiteratureSource, record: Any) -> dict:
-    locator = source.title if len(source.title) >= 5 else bibliographic_description(source)
-    return {"source_ids": [record.source_id], "source_id": record.source_id, "locator": locator,
-            "bibliographic_excerpt": bibliographic_description(source)}
+    locator = (
+        source.title if len(source.title) >= 5 else bibliographic_description(source)
+    )
+    return {
+        "source_ids": [record.source_id],
+        "source_id": record.source_id,
+        "locator": locator,
+        "bibliographic_excerpt": bibliographic_description(source),
+    }
 
 
-async def enrich_course_program(program: dict, sources: dict[str, Any], *, parser: LiteratureParser | None = None,
-                                llm_expander: LlmExpander | None = None) -> tuple[dict, list[Any], list[TopicLiterature]]:
+async def enrich_course_program(
+    program: dict,
+    sources: dict[str, Any],
+    *,
+    parser: LiteratureParser | None = None,
+    llm_expander: LlmExpander | None = None,
+) -> tuple[dict, list[Any], list[TopicLiterature]]:
     """Прикрепить к темам курса проверенную литературу и убрать мусорные/дублирующиеся ссылки.
 
     Возвращает обновлённую программу, новые SourceRecord и результаты поиска по темам.
@@ -2395,26 +4180,58 @@ async def enrich_course_program(program: dict, sources: dict[str, Any], *, parse
     subjects = updated.get("subjects", [])
     # Контекст курса — понятия всех его дисциплин: каталог выбирает издание с учётом соседних дисциплин.
     context = course_concepts([clean(subject["title"]) for subject in subjects])
-    shared_topics = Counter(clean(topic["title"]).casefold() for subject in subjects for topic in subject.get("topics", []))
+    shared_topics = Counter(
+        clean(topic["title"]).casefold()
+        for subject in subjects
+        for topic in subject.get("topics", [])
+    )
     curated = {}
     for subject in subjects:
         title = clean(subject["title"])
         references = references_for_discipline(title, course=context)
         if references:
-            curated[title] = [LiteratureSource(ref.title, list(ref.authors), ref.kind, ref.year, ref.publisher,
-                                               "Библиографическая запись автора или издателя", ref.pdf, ref.url, 1.0,
-                                               doi=ref.doi) for ref in references]
+            curated[title] = [
+                LiteratureSource(
+                    ref.title,
+                    list(ref.authors),
+                    ref.kind,
+                    ref.year,
+                    ref.publisher,
+                    "Библиографическая запись автора или издателя",
+                    ref.pdf,
+                    ref.url,
+                    1.0,
+                    doi=ref.doi,
+                )
+                for ref in references
+            ]
 
     def lookup_title(topic: str, discipline: str) -> str:
-        broad = topic == f"Основные понятия дисциплины «{discipline}»" or shared_topics[clean(topic).casefold()] > 1
+        broad = (
+            topic == f"Основные понятия дисциплины «{discipline}»"
+            or shared_topics[clean(topic).casefold()] > 1
+        )
         return clean(discipline if broad else topic)
 
-    pairs = list(dict.fromkeys((lookup_title(topic["title"], subject["title"]), clean(subject["title"]))
-                               for subject in subjects for topic in subject.get("topics", [])))
+    pairs = list(
+        dict.fromkeys(
+            (lookup_title(topic["title"], subject["title"]), clean(subject["title"]))
+            for subject in subjects
+            for topic in subject.get("topics", [])
+        )
+    )
     # Книжный каталог закрывает общие и повторяющиеся темы. По конкретным новым темам работает поиск.
-    multi_topic = {clean(subject["title"]) for subject in subjects if len(subject.get("topics", [])) > 1}
-    search_pairs = [(topic, discipline) for topic, discipline in pairs
-                    if discipline not in curated or (topic != discipline and discipline in multi_topic)]
+    multi_topic = {
+        clean(subject["title"])
+        for subject in subjects
+        if len(subject.get("topics", [])) > 1
+    }
+    search_pairs = [
+        (topic, discipline)
+        for topic, discipline in pairs
+        if discipline not in curated
+        or (topic != discipline and discipline in multi_topic)
+    ]
     own = parser is None
     results = []
     if search_pairs:
@@ -2443,17 +4260,42 @@ async def enrich_course_program(program: dict, sources: dict[str, Any], *, parse
         for topic in subject.get("topics", []):
             target = lookup_title(topic["title"], subject["title"])
             result = by_pair.get((target, discipline))
-            found = result.sources if result else curated.get(discipline, []) if target == discipline else []
+            found = (
+                result.sources
+                if result
+                else curated.get(discipline, [])
+                if target == discipline
+                else []
+            )
             subject_sources.extend(found)
-            merged = clean_references([*attach(found), *topic.get("learning_references", [])], registry)
-            topic["learning_references"] = merged or topic.get("learning_references", [])
+            merged = clean_references(
+                [*attach(found), *topic.get("learning_references", [])], registry
+            )
+            topic["learning_references"] = merged or topic.get(
+                "learning_references", []
+            )
             for assignment in topic.get("assignments", []):
-                kept = clean_references(assignment.get("learning_references", []), registry)
-                assignment["learning_references"] = kept or attach(found[:1]) or assignment.get("learning_references", [])
-        kept = clean_references([*attach(curated.get(discipline, [])), *subject.get("learning_references", [])], registry)
+                kept = clean_references(
+                    assignment.get("learning_references", []), registry
+                )
+                assignment["learning_references"] = (
+                    kept
+                    or attach(found[:1])
+                    or assignment.get("learning_references", [])
+                )
+        kept = clean_references(
+            [
+                *attach(curated.get(discipline, [])),
+                *subject.get("learning_references", []),
+            ],
+            registry,
+        )
         if not kept:
-            best = max(subject_sources, key=lambda item: (item.type == "textbook", item.relevance_score),
-                       default=None)
+            best = max(
+                subject_sources,
+                key=lambda item: (item.type == "textbook", item.relevance_score),
+                default=None,
+            )
             kept = attach([best]) if best is not None else []
         subject["learning_references"] = kept or subject.get("learning_references", [])
     return updated, list(records.values()), results
@@ -2464,7 +4306,10 @@ DEMO_TOPICS: tuple[tuple[str, str], ...] = (
     ("Кривые второго порядка", "Аналитическая геометрия"),
     ("Собственные значения и собственные векторы", "Линейная алгебра"),
     ("Сверточные нейронные сети", "Глубокое обучение"),
-    ("Проверка статистических гипотез", "Теория вероятностей и математическая статистика"),
+    (
+        "Проверка статистических гипотез",
+        "Теория вероятностей и математическая статистика",
+    ),
 )
 
 
@@ -2477,7 +4322,9 @@ def topics_from_json(path: Path) -> list[tuple[str, str]]:
         for topic in subject.get("topics", []):
             pairs.append((topic["title"], subject["title"]))
     if not pairs and isinstance(data, dict):
-        discipline = (data.get("discipline") or {}).get("name") or data.get("title") or ""
+        discipline = (
+            (data.get("discipline") or {}).get("name") or data.get("title") or ""
+        )
         for block in data.get("curriculum") or []:
             for topic in block.get("topics") or []:
                 title = topic.get("title") if isinstance(topic, dict) else topic
@@ -2488,10 +4335,14 @@ def topics_from_json(path: Path) -> list[tuple[str, str]]:
 
 def _print_result(result: TopicLiterature) -> None:
     status = "OK" if result.meets_requirement else "НЕ ВЫПОЛНЕНО"
-    print(f"\n=== {result.discipline} → {result.topic} [{status}] "
-          f"учебников: {len(result.textbooks)}, статей: {len(result.articles)}")
+    print(
+        f"\n=== {result.discipline} → {result.topic} [{status}] "
+        f"учебников: {len(result.textbooks)}, статей: {len(result.articles)}"
+    )
     for source in result.sources:
-        print(f"  [{source.type}] {source.relevance_score:.2f} {source.title} ({source.year or 'год не указан'})")
+        print(
+            f"  [{source.type}] {source.relevance_score:.2f} {source.title} ({source.year or 'год не указан'})"
+        )
         print(f"      {source.verification_badge}")
         print(f"      {source.pdf_url or source.source_url}")
     if result.unavailable:
@@ -2516,28 +4367,47 @@ async def _run_cli(args: argparse.Namespace) -> int:
     for result in results:
         _print_result(result)
     if args.output:
-        args.output.write_text(json.dumps([r.to_dict() for r in results], ensure_ascii=False, indent=2) + "\n",
-                               encoding="utf-8")
+        args.output.write_text(
+            json.dumps([r.to_dict() for r in results], ensure_ascii=False, indent=2)
+            + "\n",
+            encoding="utf-8",
+        )
         print(f"\nJSON сохранён: {args.output.resolve()}")
     failed = [r for r in results if not r.meets_requirement]
-    print(f"\nИтого тем: {len(results)}, выполнено правило комплектации: {len(results) - len(failed)}")
+    print(
+        f"\nИтого тем: {len(results)}, выполнено правило комплектации: {len(results) - len(failed)}"
+    )
     return 0 if not failed else 2
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Подобрать проверенную литературу к темам РПД.")
+    parser = argparse.ArgumentParser(
+        description="Подобрать проверенную литературу к темам РПД."
+    )
     parser.add_argument("--discipline", help="Дисциплина, например «Машинное обучение»")
     parser.add_argument("--topic", action="append", help="Тема (можно несколько раз)")
-    parser.add_argument("--json-file", type=Path, help="course.json из ZIP-экспорта или JSON РПД")
+    parser.add_argument(
+        "--json-file", type=Path, help="course.json из ZIP-экспорта или JSON РПД"
+    )
     parser.add_argument("--limit", type=int, default=0, help="Ограничить число тем")
     parser.add_argument("--output", type=Path, help="Сохранить результат в JSON")
-    parser.add_argument("--llm", action="store_true", help="Расширять запросы через Yandex AI Studio")
+    parser.add_argument(
+        "--llm", action="store_true", help="Расширять запросы через Yandex AI Studio"
+    )
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING, format="%(levelname)s %(message)s")
+    logging.basicConfig(
+        level=logging.INFO if args.verbose else logging.WARNING,
+        format="%(levelname)s %(message)s",
+    )
     try:
         from dotenv import load_dotenv
-        load_dotenv(Path(__file__).resolve().parent / ".env", encoding="utf-8-sig", interpolate=False)
+
+        load_dotenv(
+            Path(__file__).resolve().parent / ".env",
+            encoding="utf-8-sig",
+            interpolate=False,
+        )
     except ImportError:
         pass
     if sys.platform == "win32":

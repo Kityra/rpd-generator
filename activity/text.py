@@ -2,14 +2,29 @@
 
 import re
 
+from activity.config import load_areas, load_config
 from orchestration.market_analysis import SkillDictionary
 from orchestration.semantic_check import concepts, tokens
 
-from activity.config import load_areas, load_config
-
-
-_PUNCT = str.maketrans({"«": '"', "»": '"', "„": '"', "“": '"', "”": '"', "‘": "'", "’": "'", "`": "'",
-                        "—": "-", "–": "-", "‑": "-", " ": " ", " ": " ", "ё": "е", "Ё": "Е"})
+_PUNCT = str.maketrans(
+    {
+        "«": '"',
+        "»": '"',
+        "„": '"',
+        "“": '"',
+        "”": '"',
+        "‘": "'",
+        "’": "'",
+        "`": "'",
+        "—": "-",
+        "–": "-",
+        "‑": "-",
+        " ": " ",
+        " ": " ",
+        "ё": "е",
+        "Ё": "Е",
+    }
+)
 
 
 def normalize(text: str) -> str:
@@ -34,7 +49,11 @@ def quote_problem(quote: str, content: str, config: dict | None = None) -> str |
 
 def terms(text: str) -> set[str]:
     """Понятия текста плюс короткие латинские сокращения (CI, CD, Go, ML), которые concepts() пропускает."""
-    short = {token for token in tokens(text) if len(token) == 2 and token.isascii() and token.isalpha()}
+    short = {
+        token
+        for token in tokens(text)
+        if len(token) == 2 and token.isascii() and token.isalpha()
+    }
     return concepts(text) | short
 
 
@@ -60,16 +79,49 @@ def jaccard(left: set[str], right: set[str]) -> float:
 
 
 # Неправильные глаголы, которые не сводятся к правилам ниже.
-_IRREGULAR = {"писать": "пишет", "вести": "ведёт", "брать": "берёт", "искать": "ищет", "мочь": "может",
-              "печь": "печёт", "нести": "несёт", "расти": "растёт", "давать": "даёт", "вставать": "встаёт",
-              "создавать": "создаёт", "передавать": "передаёт", "задавать": "задаёт", "сдавать": "сдаёт",
-              "узнавать": "узнаёт", "признавать": "признаёт", "доставать": "достаёт", "описать": "опишет",
-              "написать": "напишет", "переписать": "перепишет", "спать": "спит", "гнать": "гонит",
-              "жить": "живёт", "пить": "пьёт", "бить": "бьёт", "шить": "шьёт", "лить": "льёт", "быть": "есть",
-              "есть": "ест", "хотеть": "хочет", "смотреть": "смотрит", "видеть": "видит", "зависеть": "зависит",
-              "вертеть": "вертит", "терпеть": "терпит", "держать": "держит", "слышать": "слышит",
-              "дышать": "дышит", "решать": "решает", "проводить": "проводит"}
-_INFINITIVE = re.compile(r"^[а-яё-]+(?:ть|ти|чь)(?:ся)?$", re.I)
+_IRREGULAR = {
+    "писать": "пишет",
+    "вести": "ведёт",
+    "брать": "берёт",
+    "искать": "ищет",
+    "мочь": "может",
+    "печь": "печёт",
+    "нести": "несёт",
+    "расти": "растёт",
+    "давать": "даёт",
+    "вставать": "встаёт",
+    "создавать": "создаёт",
+    "передавать": "передаёт",
+    "задавать": "задаёт",
+    "сдавать": "сдаёт",
+    "узнавать": "узнаёт",
+    "признавать": "признаёт",
+    "доставать": "достаёт",
+    "описать": "опишет",
+    "написать": "напишет",
+    "переписать": "перепишет",
+    "спать": "спит",
+    "гнать": "гонит",
+    "жить": "живёт",
+    "пить": "пьёт",
+    "бить": "бьёт",
+    "шить": "шьёт",
+    "лить": "льёт",
+    "быть": "есть",
+    "есть": "ест",
+    "хотеть": "хочет",
+    "смотреть": "смотрит",
+    "видеть": "видит",
+    "зависеть": "зависит",
+    "вертеть": "вертит",
+    "терпеть": "терпит",
+    "держать": "держит",
+    "слышать": "слышит",
+    "дышать": "дышит",
+    "решать": "решает",
+    "проводить": "проводит",
+}
+_INFINITIVE = re.compile(r"^[а-яё-]+(?:ть|ти|чь)(?:ся)?$", re.IGNORECASE)
 
 
 def is_infinitive(word: str) -> bool:
@@ -108,7 +160,9 @@ def as_task(line: str) -> list[str]:
     def verb(word: str) -> str | None:
         # Существительные на -ть («безопасность») правило не меняет — это не глагол.
         converted = third_person(word) if is_infinitive(word) else word
-        return converted.capitalize() if converted.casefold() != word.casefold() else None
+        return (
+            converted.capitalize() if converted.casefold() != word.casefold() else None
+        )
 
     first = verb(words[0]) if words else None
     if first is None:
@@ -125,7 +179,9 @@ class AreaDictionary:
 
     def __init__(self, areas: list[dict] | None = None):
         self.areas = {area["name"]: area for area in (areas or load_areas())}
-        self.dictionary = SkillDictionary([[name, *area.get("synonyms", [])] for name, area in self.areas.items()])
+        self.dictionary = SkillDictionary(
+            [[name, *area.get("synonyms", [])] for name, area in self.areas.items()]
+        )
 
     def detect(self, text: str) -> list[str]:
         return sorted(self.dictionary.detect(text))

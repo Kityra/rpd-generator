@@ -15,7 +15,9 @@ class InterviewMethod(Model):
 def load_interview_methods(directory: str, gap_types: list[str]) -> str:
     selected = []
     folder = Path(directory)
-    paths = sorted(path for ext in ("*.md", "*.yaml", "*.yml") for path in folder.glob(ext))
+    paths = sorted(
+        path for ext in ("*.md", "*.yaml", "*.yml") for path in folder.glob(ext)
+    )
     for path in paths:
         text = path.read_text(encoding="utf-8-sig")
         if path.suffix == ".md":

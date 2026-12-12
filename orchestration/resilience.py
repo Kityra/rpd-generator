@@ -1,18 +1,18 @@
 """Bounded calls and a separate circuit breaker for each external operation."""
 
+import logging
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-import logging
 from random import uniform
 from threading import BoundedSemaphore, Lock
 from time import monotonic, sleep
-from typing import Callable, TypeVar
+from typing import TypeVar
 
 import httpx
 from openai import APIConnectionError, APIStatusError
-
 
 T = TypeVar("T")
 Service = tuple[str, ...]
@@ -39,8 +39,17 @@ def _bounded_call(request: Callable[[], T], remaining: float) -> T:
 def is_temporary(error: Exception) -> bool:
     if isinstance(error, (APIStatusError, httpx.HTTPStatusError)):
         return error.response.status_code in TRANSIENT_STATUS
-    return isinstance(error, (APIConnectionError, httpx.TimeoutException, httpx.NetworkError,
-                              httpx.ProxyError, httpx.RemoteProtocolError, TimeoutError))
+    return isinstance(
+        error,
+        (
+            APIConnectionError,
+            httpx.TimeoutException,
+            httpx.NetworkError,
+            httpx.ProxyError,
+            httpx.RemoteProtocolError,
+            TimeoutError,
+        ),
+    )
 
 
 def retry_after(error: Exception) -> float:
@@ -51,7 +60,7 @@ def retry_after(error: Exception) -> float:
         if value.isascii() and value.isdecimal():
             return float(value)
         when = parsedate_to_datetime(value)
-        return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
+        return max(0.0, (when - datetime.now(UTC)).total_seconds())
     except (TypeError, ValueError, OverflowError):
         return 0
 
@@ -70,8 +79,16 @@ class _Circuit:
 
 
 class Resilience:
-    def __init__(self, *, clock=monotonic, wait=sleep, jitter=uniform, invoke=_bounded_call,
-                 threshold: int = 3, cooldown: float = 30):
+    def __init__(
+        self,
+        *,
+        clock=monotonic,
+        wait=sleep,
+        jitter=uniform,
+        invoke=_bounded_call,
+        threshold: int = 3,
+        cooldown: float = 30,
+    ):
         self.clock = clock
         self.wait = wait
         self.jitter = jitter
@@ -81,9 +98,19 @@ class Resilience:
         self._lock = Lock()
         self._circuits: dict[Service, _Circuit] = {}
 
-    def call(self, service: Service, request: Callable[[httpx.Timeout], T], *, budget: float, read: float,
-             request_key: str | None = None, count_timeouts: bool = True, cooldown: float | None = None,
-             wait_if_open: bool = False, attempts: int = 3) -> T:
+    def call(
+        self,
+        service: Service,
+        request: Callable[[httpx.Timeout], T],
+        *,
+        budget: float,
+        read: float,
+        request_key: str | None = None,
+        count_timeouts: bool = True,
+        cooldown: float | None = None,
+        wait_if_open: bool = False,
+        attempts: int = 3,
+    ) -> T:
         """Вызов с повторами и выключателем.
 
         request_key — сбои одного и того же запроса считаются один раз: выключатель открывается,
@@ -101,8 +128,14 @@ class Resilience:
                 probe = circuit.open_until is not None
                 delay = (circuit.open_until - self.clock()) if probe else 0.0
                 if probe and (circuit.probing or delay > 0):
-                    if not (wait_if_open and not circuit.probing and 0 < delay <= (deadline - self.clock()) / 2):
-                        raise ExternalUnavailable(f"{name}: запросы временно приостановлены.")
+                    if not (
+                        wait_if_open
+                        and not circuit.probing
+                        and 0 < delay <= (deadline - self.clock()) / 2
+                    ):
+                        raise ExternalUnavailable(
+                            f"{name}: запросы временно приостановлены."
+                        )
                 else:
                     circuit.probing = probe
                     generation = circuit.generation
@@ -118,7 +151,9 @@ class Resilience:
                     raise TimeoutError("Исчерпан бюджет внешнего запроса.")
                 timeout = httpx.Timeout(min(read, remaining), connect=min(3, remaining))
                 try:
-                    result = self.invoke(lambda: request(timeout), remaining)
+                    result = self.invoke(
+                        lambda timeout=timeout: request(timeout), remaining
+                    )
                     if self.clock() >= deadline:
                         raise TimeoutError("Исчерпан бюджет внешнего запроса.")
                     break
@@ -126,8 +161,12 @@ class Resilience:
                     if not is_temporary(error):
                         raise
                     server_delay = retry_after(error)
-                    delay = max(server_delay, self.jitter(0.25, 0.5) * 2 ** attempt)
-                    if isinstance(error, TimeoutError) or attempt + 1 == limit or delay >= deadline - self.clock():
+                    delay = max(server_delay, self.jitter(0.25, 0.5) * 2**attempt)
+                    if (
+                        isinstance(error, TimeoutError)
+                        or attempt + 1 == limit
+                        or delay >= deadline - self.clock()
+                    ):
                         raise
                     self.wait(delay)
         except Exception as error:
@@ -141,7 +180,11 @@ class Resilience:
                         else:
                             circuit.failed_requests.add(request_key)
                             circuit.failures = len(circuit.failed_requests)
-                        if probe or circuit.failures >= self.threshold or (server_delay > 0 and request_key is None):
+                        if (
+                            probe
+                            or circuit.failures >= self.threshold
+                            or (server_delay > 0 and request_key is None)
+                        ):
                             circuit.open_until = self.clock() + max(pause, server_delay)
                             circuit.generation += 1
                             circuit.failed_requests.clear()
@@ -151,7 +194,9 @@ class Resilience:
                         circuit.open_until = None
             if is_temporary(error):
                 LOG.warning("%s временно недоступен (%s).", name, type(error).__name__)
-                raise ExternalUnavailable(f"{name}: временный сбой внешнего сервиса.") from error
+                raise ExternalUnavailable(
+                    f"{name}: временный сбой внешнего сервиса."
+                ) from error
             raise
         else:
             with self._lock:
@@ -161,6 +206,7 @@ class Resilience:
                     circuit.open_until = None
                     circuit.probing = False
             return result
+
 
 EXTERNAL = Resilience()
 

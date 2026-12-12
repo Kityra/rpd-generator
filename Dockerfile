@@ -21,14 +21,15 @@ COPY storage/ storage/
 COPY apps/ apps/
 COPY workers/ workers/
 COPY templates/ templates/
-COPY scripts/migrate_sqlite_to_postgres.py scripts/
+COPY scripts/ scripts/
+COPY fixtures/ fixtures/
 COPY alembic.ini ./
 RUN mkdir -p /app/data && chown appuser:appuser /app/data
 
 USER appuser
-EXPOSE 8501
+EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
-    CMD ["python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3).close()"]
+    CMD ["python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/_stcore/health', timeout=3).close()"]
 
-CMD ["python", "-m", "streamlit", "run", "app.py", "--server.address=0.0.0.0", "--server.headless=true"]
+CMD ["python", "-m", "streamlit", "run", "app.py", "--server.address=0.0.0.0", "--server.port=8080", "--browser.serverPort=8080", "--server.headless=true"]

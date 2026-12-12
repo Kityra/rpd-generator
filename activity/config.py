@@ -9,7 +9,6 @@ import yaml
 
 from orchestration.semantic_check import load_analysis
 
-
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG_PATH = ROOT / "config" / "activity_model.yaml"
 AREAS_PATH = ROOT / "config" / "knowledge_areas.yaml"
@@ -33,4 +32,6 @@ def load_areas(path: str | None = None) -> list[dict]:
 def config_hash(config: dict | None = None, areas: list[dict] | None = None) -> str:
     """Хэш правил: версия модели воспроизводима только с тем же конфигом и словарём областей."""
     payload = {"config": config or load_config(), "areas": areas or load_areas()}
-    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+    return hashlib.sha256(
+        json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()
+    ).hexdigest()

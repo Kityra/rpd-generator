@@ -4,23 +4,40 @@ import argparse
 import json
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 from uuid import uuid4
 
 from dotenv import load_dotenv
 from jsonschema import SchemaError
-from openai import APIConnectionError, APIResponseValidationError, APIStatusError, APITimeoutError, OpenAI
+from openai import (
+    APIConnectionError,
+    APIResponseValidationError,
+    APIStatusError,
+    APITimeoutError,
+    OpenAI,
+)
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from check_yandex_indexes import content_indexes
-from orchestration.rabota_business import RabotaBusiness, SOURCE_GUIDANCE
+from orchestration.rabota_business import SOURCE_GUIDANCE, RabotaBusiness
 from orchestration.resilience import ExternalUnavailable, snapshot_notice
-from orchestration.yandex_calls import InvalidIndexResponse, model_response, search_fragments
+from orchestration.yandex_calls import (
+    InvalidIndexResponse,
+    model_response,
+    search_fragments,
+)
 from rpd_graph import RpdRequest, build_rpd_graph
-from rpd_specialists import PROFILE_SCHEMA, PROFILES, ProfileName, SourceFragment, SpecialistReport, analyse_fragments
+from rpd_specialists import (
+    PROFILE_SCHEMA,
+    PROFILES,
+    ProfileName,
+    SourceFragment,
+    SpecialistReport,
+    analyse_fragments,
+)
 from science_literature import Article, find_course_articles, normalise_doi
-
 
 ROOT = Path(__file__).resolve().parent
 YANDEX_BASE_URL = "https://ai.api.cloud.yandex.net/v1"
@@ -35,8 +52,9 @@ class ScientificSearch(BaseModel):
     query: str
 
 
-def collect_recent_articles(discipline: str, plan: Callable[[str, str], str],
-                            notify: Callable[[str], None]) -> list[Article]:
+def collect_recent_articles(
+    discipline: str, plan: Callable[[str, str], str], notify: Callable[[str], None]
+) -> list[Article]:
     instructions = (
         "Преобразуй название дисциплины в тематический поисковый запрос для свежих ИТ-статей. "
         "Верни в query от трёх до восьми английских технических слов. "
@@ -47,7 +65,11 @@ def collect_recent_articles(discipline: str, plan: Callable[[str, str], str],
     except (APIStatusError, APIConnectionError, RuntimeError, ValidationError):
         notify("Science: не удалось сформировать запрос по свежим статьям.")
         return []
-    verified = {doi for item in os.environ.get("SCIENCE_VERIFIED_DOIS", "").split(",") if (doi := normalise_doi(item))}
+    verified = {
+        doi
+        for item in os.environ.get("SCIENCE_VERIFIED_DOIS", "").split(",")
+        if (doi := normalise_doi(item))
+    }
     articles, unavailable = find_course_articles(response.query, verified_dois=verified)
     if unavailable:
         notify("Science: часть поиска недоступна (" + ", ".join(unavailable) + ").")
@@ -58,7 +80,8 @@ def require_response_text(response: Any) -> str:
     reason = getattr(response.incomplete_details, "reason", None)
     refused = any(
         part.type == "refusal"
-        for item in response.output if item.type == "message"
+        for item in response.output
+        if item.type == "message"
         for part in item.content
     )
     if reason == "content_filter" or refused:
@@ -80,7 +103,12 @@ def read_answer(prompt: str) -> str:
 def yandex_settings() -> dict[str, str]:
     load_dotenv(ROOT / ".env", encoding="utf-8-sig", interpolate=False)
     indexes = content_indexes()
-    required = ("YANDEX_API_KEY", "YANDEX_FOLDER_ID", "YANDEX_MODEL_URI", "YANDEX_VECTOR_STORE_ID_RPD")
+    required = (
+        "YANDEX_API_KEY",
+        "YANDEX_FOLDER_ID",
+        "YANDEX_MODEL_URI",
+        "YANDEX_VECTOR_STORE_ID_RPD",
+    )
     settings = {name: os.environ.get(name, "").strip() for name in required}
     settings.update(indexes)
     missing = [name for name in required if not settings[name]]
@@ -89,35 +117,60 @@ def yandex_settings() -> dict[str, str]:
     base_url = os.environ.get("YANDEX_BASE_URL", YANDEX_BASE_URL).strip().rstrip("/")
     if base_url != YANDEX_BASE_URL:
         raise ValueError(f"Укажите в YANDEX_BASE_URL адрес {YANDEX_BASE_URL}")
-    for key in ("YANDEX_VECTOR_STORE_ID_BOOKS", "YANDEX_VECTOR_STORE_ID_HH",
-                "YANDEX_VECTOR_STORE_ID_PRIKLAD", "YANDEX_VECTOR_STORE_ID_INTERVIEW",
-                "YANDEX_MODEL_URI_COURSE_DESIGN", "YANDEX_MODEL_URI_FLASH",
-                *(f"YANDEX_MODEL_URI_{role.upper()}" for role in PROFILES)):
+    for key in (
+        "YANDEX_VECTOR_STORE_ID_BOOKS",
+        "YANDEX_VECTOR_STORE_ID_HH",
+        "YANDEX_VECTOR_STORE_ID_PRIKLAD",
+        "YANDEX_VECTOR_STORE_ID_INTERVIEW",
+        "YANDEX_MODEL_URI_COURSE_DESIGN",
+        "YANDEX_MODEL_URI_FLASH",
+        *(f"YANDEX_MODEL_URI_{role.upper()}" for role in PROFILES),
+    ):
         if key not in indexes:
             settings[key] = os.environ.get(key, "").strip()
     return settings
 
 
 def open_yandex(settings: dict[str, str], timeout: float = 120):
-    return OpenAI(api_key=settings["YANDEX_API_KEY"], project=settings["YANDEX_FOLDER_ID"],
-                  base_url=YANDEX_BASE_URL, timeout=timeout, max_retries=0)
+    return OpenAI(
+        api_key=settings["YANDEX_API_KEY"],
+        project=settings["YANDEX_FOLDER_ID"],
+        base_url=YANDEX_BASE_URL,
+        timeout=timeout,
+        max_retries=0,
+    )
 
 
-def create_rpd_graph(client: OpenAI, settings: dict[str, str], *, notify=lambda message: None, checkpointer=None):
+def create_rpd_graph(
+    client: OpenAI,
+    settings: dict[str, str],
+    *,
+    notify=lambda message: None,
+    checkpointer=None,
+):
     def request_json(
-        model: str, instructions: str, payload: str, schema: dict[str, Any],
-        schema_name: str, max_tokens: int, timeout: float,
+        model: str,
+        instructions: str,
+        payload: str,
+        schema: dict[str, Any],
+        schema_name: str,
+        max_tokens: int,
+        timeout: float,
     ) -> str:
-        response = model_response(client, settings,
+        response = model_response(
+            client,
+            settings,
             model=model,
             instructions=instructions,
             input=payload,
-            text={"format": {
-                "type": "json_schema",
-                "name": schema_name,
-                "schema": schema,
-                "strict": True,
-            }},
+            text={
+                "format": {
+                    "type": "json_schema",
+                    "name": schema_name,
+                    "schema": schema,
+                    "strict": True,
+                }
+            },
             max_output_tokens=max_tokens,
             store=False,
             budget=timeout,
@@ -138,7 +191,9 @@ def create_rpd_graph(client: OpenAI, settings: dict[str, str], *, notify=lambda 
 
         fields = request.model_dump()
         for search in profile.searches:
-            index_id = settings.get(f"YANDEX_VECTOR_STORE_ID_{search.index.upper()}", "")
+            index_id = settings.get(
+                f"YANDEX_VECTOR_STORE_ID_{search.index.upper()}", ""
+            )
             if not index_id:
                 if search.required:
                     raise ValueError(f"Обязательный индекс {search.index} не настроен.")
@@ -149,11 +204,30 @@ def create_rpd_graph(client: OpenAI, settings: dict[str, str], *, notify=lambda 
             if search.required:
                 if request.program:
                     query += f" Образовательная программа: {request.program}."
-                scope = ("local", request.institution, request.program, request.discipline, request.academic_year)
+                scope = (
+                    "local",
+                    request.institution,
+                    request.program,
+                    request.discipline,
+                    request.academic_year,
+                )
             try:
-                results, taken_at = search_fragments(client, settings, search.index, index_id,
-                                                    query, search.result_count, scope=scope, budget=20)
-            except (APIStatusError, APIResponseValidationError, ExternalUnavailable, InvalidIndexResponse):
+                results, taken_at = search_fragments(
+                    client,
+                    settings,
+                    search.index,
+                    index_id,
+                    query,
+                    search.result_count,
+                    scope=scope,
+                    budget=20,
+                )
+            except (
+                APIStatusError,
+                APIResponseValidationError,
+                ExternalUnavailable,
+                InvalidIndexResponse,
+            ):
                 if search.required:
                     raise
                 note(f"{profile.label}: индекс {search.index} недоступен.")
@@ -161,40 +235,78 @@ def create_rpd_graph(client: OpenAI, settings: dict[str, str], *, notify=lambda 
             if taken_at is not None:
                 note(snapshot_notice(search.index, taken_at))
             for hit in results:
-                fragments.append(SourceFragment(file=hit.title, text=hit.content[:2_000], index=search.index,
-                                                url=hit.url, retrieved_at=hit.retrieved_at.isoformat()))
+                fragments.append(
+                    SourceFragment(
+                        file=hit.title,
+                        text=hit.content[:2_000],
+                        index=search.index,
+                        url=hit.url,
+                        retrieved_at=hit.retrieved_at.isoformat(),
+                    )
+                )
 
-        vacancy_fragments = rabota.fragments(request.discipline) if rabota and name == "business" else []
+        vacancy_fragments = (
+            rabota.fragments(request.discipline)
+            if rabota and name == "business"
+            else []
+        )
         fragments.extend(vacancy_fragments)
         model = settings.get(f"YANDEX_MODEL_URI_{name.upper()}", "") or flash_uri
         book_count = len(fragments)
         articles: list[Article] = []
         if name == "science":
+
             def plan(instructions: str, subject: str) -> str:
-                return request_json(model, instructions, subject, ScientificSearch.model_json_schema(),
-                                    "science_course_query", 384, 20)
+                return request_json(
+                    model,
+                    instructions,
+                    subject,
+                    ScientificSearch.model_json_schema(),
+                    "science_course_query",
+                    384,
+                    20,
+                )
 
             articles = collect_recent_articles(request.discipline, plan, note)
-            fragments.extend(article.as_science_source(include_abstract=True) for article in articles)
+            fragments.extend(
+                article.as_science_source(include_abstract=True) for article in articles
+            )
 
         def summarize(instructions: str, payload: str) -> str:
-            return request_json(model, instructions, payload, PROFILE_SCHEMA, f"rpd_{name}", 896, 35)
+            return request_json(
+                model, instructions, payload, PROFILE_SCHEMA, f"rpd_{name}", 896, 35
+            )
 
         try:
             if vacancy_fragments:
-                report = analyse_fragments(profile, request.discipline, fragments, summarize,
-                                           scope=f"{profile.scope} {SOURCE_GUIDANCE}")
+                report = analyse_fragments(
+                    profile,
+                    request.discipline,
+                    fragments,
+                    summarize,
+                    scope=f"{profile.scope} {SOURCE_GUIDANCE}",
+                )
             else:
-                report = analyse_fragments(profile, request.discipline, fragments, summarize)
+                report = analyse_fragments(
+                    profile, request.discipline, fragments, summarize
+                )
         except YandexModeratedResponse:
-            note(f"{profile.label}: Yandex AI Studio ограничила ответ, материалы узла пропущены.")
+            note(
+                f"{profile.label}: Yandex AI Studio ограничила ответ, материалы узла пропущены."
+            )
             return {"fragments": [], "findings": [], "source_notices": notices}
         except (APIStatusError, APIConnectionError, RuntimeError, ValidationError):
             note(f"{profile.label}: модель не сформировала краткий отчёт.")
-            return {"fragments": fragments if name == "university" else [], "findings": [], "source_notices": notices}
+            return {
+                "fragments": fragments if name == "university" else [],
+                "findings": [],
+                "source_notices": notices,
+            }
 
-        notify(f"{profile.label}: найдено фрагментов — {len(fragments)}, "
-               f"наблюдений — {len(report['findings'])}.")
+        notify(
+            f"{profile.label}: найдено фрагментов — {len(fragments)}, "
+            f"наблюдений — {len(report['findings'])}."
+        )
         if name != "university" and not report["findings"]:
             return {"fragments": [], "findings": [], "source_notices": notices}
         if articles:
@@ -202,31 +314,64 @@ def create_rpd_graph(client: OpenAI, settings: dict[str, str], *, notify=lambda 
             for finding in report["findings"]:
                 if finding["fragment"] > book_count:
                     article = articles[finding["fragment"] - book_count - 1]
-                    used.setdefault(article.url, {"title": article.title, "url": article.url,
-                                                   "status": article.status, "idea": finding["summary"]})
+                    used.setdefault(
+                        article.url,
+                        {
+                            "title": article.title,
+                            "url": article.url,
+                            "status": article.status,
+                            "idea": finding["summary"],
+                        },
+                    )
             if used:
                 report["articles"] = list(used.values())
             report["fragments"] = fragments[:book_count]
-            report["findings"] = [finding for finding in report["findings"] if finding["fragment"] <= book_count]
+            report["findings"] = [
+                finding
+                for finding in report["findings"]
+                if finding["fragment"] <= book_count
+            ]
         report["source_notices"] = notices
         return report
 
-    def generate(instructions: str, payload: str, response_schema: dict[str, Any]) -> str:
+    def generate(
+        instructions: str, payload: str, response_schema: dict[str, Any]
+    ) -> str:
         notify("Собираю черновик РПД…")
-        return request_json(settings["YANDEX_MODEL_URI"], instructions, payload,
-                            response_schema, "rpd_draft", 16_384, 120)
+        return request_json(
+            settings["YANDEX_MODEL_URI"],
+            instructions,
+            payload,
+            response_schema,
+            "rpd_draft",
+            16_384,
+            120,
+        )
 
-    return build_rpd_graph(ROOT / "final_schema.json", research, generate, checkpointer=checkpointer)
+    return build_rpd_graph(
+        ROOT / "final_schema.json", research, generate, checkpointer=checkpointer
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Подготовить черновик РПД и сохранить его в JSON.")
+    parser = argparse.ArgumentParser(
+        description="Подготовить черновик РПД и сохранить его в JSON."
+    )
     parser.add_argument("--discipline", help="Название дисциплины")
     parser.add_argument("--year", help="Целевой учебный год")
     parser.add_argument("--institution", help="Название вуза")
-    parser.add_argument("--program", default="", help="Название образовательной программы")
-    parser.add_argument("--facts-file", type=Path, help="Файл UTF-8 с известными сведениями для РПД")
-    parser.add_argument("--output", type=Path, default=ROOT / "rpd_draft.json", help="Куда сохранить черновик")
+    parser.add_argument(
+        "--program", default="", help="Название образовательной программы"
+    )
+    parser.add_argument(
+        "--facts-file", type=Path, help="Файл UTF-8 с известными сведениями для РПД"
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=ROOT / "rpd_draft.json",
+        help="Куда сохранить черновик",
+    )
     args = parser.parse_args(argv)
     if args.output.exists():
         parser.error("Выходной файл уже существует. Укажите другое имя через --output.")
@@ -242,16 +387,22 @@ def main(argv: list[str] | None = None) -> int:
             academic_year=args.year or read_answer("Учебный год: "),
             institution=args.institution or read_answer("Название вуза: "),
             program=args.program.strip(),
-            facts=args.facts_file.read_text(encoding="utf-8-sig") if args.facts_file else "",
+            facts=args.facts_file.read_text(encoding="utf-8-sig")
+            if args.facts_file
+            else "",
         )
 
         with open_yandex(settings) as client:
-            graph = create_rpd_graph(client, settings, notify=lambda message: print(message, flush=True))
+            graph = create_rpd_graph(
+                client, settings, notify=lambda message: print(message, flush=True)
+            )
             config = {"configurable": {"thread_id": str(uuid4())}}
             result = graph.invoke({"request": request.model_dump()}, config=config)
 
         if result.get("__interrupt__"):
-            print("Для интервью создайте курс в кабинете преподавателя.", file=sys.stderr)
+            print(
+                "Для интервью создайте курс в кабинете преподавателя.", file=sys.stderr
+            )
             return 1
         if not result["ready"]:
             print("РПД требует уточнения. JSON не сохранён.", file=sys.stderr)
@@ -259,7 +410,12 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"• {question}", file=sys.stderr)
             return 1
 
-        content = json.dumps(result["document"], ensure_ascii=False, allow_nan=False, indent=2) + "\n"
+        content = (
+            json.dumps(
+                result["document"], ensure_ascii=False, allow_nan=False, indent=2
+            )
+            + "\n"
+        )
         with args.output.open("x", encoding="utf-8", newline="\n") as output:
             output.write(content)
         print(f"Черновик прошёл проверку по схеме. Файл: {args.output.resolve()}")
@@ -267,7 +423,10 @@ def main(argv: list[str] | None = None) -> int:
     except APIStatusError as error:
         print(f"Yandex AI Studio вернула HTTP {error.status_code}.", file=sys.stderr)
     except APITimeoutError:
-        print("Yandex AI Studio не ответила за отведённое время. Запусти сценарий ещё раз.", file=sys.stderr)
+        print(
+            "Yandex AI Studio не ответила за отведённое время. Запусти сценарий ещё раз.",
+            file=sys.stderr,
+        )
     except APIConnectionError:
         print("Не удалось подключиться к Yandex AI Studio.", file=sys.stderr)
     except (OSError, ValueError, ValidationError, SchemaError, RuntimeError) as error:

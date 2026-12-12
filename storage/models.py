@@ -1,13 +1,26 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, false, func, text
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    false,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, synonym
 
 
 def now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def identifier() -> str:
@@ -31,9 +44,13 @@ class Course(Base):
     active_version_id: Mapped[str | None] = mapped_column(String(36))
     draft_version_id: Mapped[str | None] = mapped_column(String(36))
     last_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    next_audit_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    next_audit_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), index=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now, onupdate=now
+    )
 
 
 class CourseVersion(Base):
@@ -49,27 +66,53 @@ class CourseVersion(Base):
 
 class ProfessionBoundary(Base):
     __tablename__ = "profession_boundaries"
-    __table_args__ = (UniqueConstraint("course_id", "primary_profession", "adjacent_profession"),)
+    __table_args__ = (
+        UniqueConstraint("course_id", "primary_profession", "adjacent_profession"),
+    )
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     course_id: Mapped[str] = mapped_column(ForeignKey("courses.id"), index=True)
     primary_profession: Mapped[str] = mapped_column(String(300), index=True)
     adjacent_profession: Mapped[str] = mapped_column(String(300), index=True)
     skill_jaccard_overlap: Mapped[float] = mapped_column(Float)
-    overlap_tasks_json: Mapped[list] = mapped_column(JsonType, default=list, server_default="[]")
-    exclusive_to_primary_json: Mapped[list] = mapped_column(JsonType, default=list, server_default="[]")
-    exclusive_to_adjacent_json: Mapped[list] = mapped_column(JsonType, default=list, server_default="[]")
-    shared_core_json: Mapped[list] = mapped_column(JsonType, default=list, server_default="[]")
-    handoff_artifacts_json: Mapped[list] = mapped_column(JsonType, default=list, server_default="[]")
-    boundary_conflicts_json: Mapped[list] = mapped_column(JsonType, default=list, server_default="[]")
-    rejected_noise_turns_json: Mapped[list] = mapped_column(JsonType, default=list, server_default="[]")
-    primary_claims_json: Mapped[list] = mapped_column(JsonType, default=list, server_default="[]")
+    overlap_tasks_json: Mapped[list] = mapped_column(
+        JsonType, default=list, server_default="[]"
+    )
+    exclusive_to_primary_json: Mapped[list] = mapped_column(
+        JsonType, default=list, server_default="[]"
+    )
+    exclusive_to_adjacent_json: Mapped[list] = mapped_column(
+        JsonType, default=list, server_default="[]"
+    )
+    shared_core_json: Mapped[list] = mapped_column(
+        JsonType, default=list, server_default="[]"
+    )
+    handoff_artifacts_json: Mapped[list] = mapped_column(
+        JsonType, default=list, server_default="[]"
+    )
+    boundary_conflicts_json: Mapped[list] = mapped_column(
+        JsonType, default=list, server_default="[]"
+    )
+    rejected_noise_turns_json: Mapped[list] = mapped_column(
+        JsonType, default=list, server_default="[]"
+    )
+    primary_claims_json: Mapped[list] = mapped_column(
+        JsonType, default=list, server_default="[]"
+    )
     invite_token_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
     invite_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     source_interview_id: Mapped[str | None] = mapped_column(String(36))
-    turn_count: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
-    interview_completed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
-    verified_by_methodologist: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, server_default=func.now())
+    turn_count: Mapped[int] = mapped_column(
+        Integer, default=0, server_default=text("0")
+    )
+    interview_completed: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
+    verified_by_methodologist: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now, server_default=func.now()
+    )
 
 
 class Notification(Base):
@@ -161,6 +204,7 @@ class SourceRow(Base):
 
 class ModelCall(Base):
     """Журнал вызовов модели. Секреты и ключи в текст ошибки не попадают."""
+
     __tablename__ = "model_calls"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=identifier)
     course_id: Mapped[str | None] = mapped_column(String(36), index=True)

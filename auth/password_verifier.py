@@ -21,9 +21,21 @@ class ExistingPasswordVerifier:
     def verify(self, password: str, stored_hash: str) -> bool:
         scheme = self.scheme
         if scheme == "auto":
-            prefixes = {"$argon2id$": "argon2id", "$2a$": "bcrypt", "$2b$": "bcrypt",
-                        "$2y$": "bcrypt", "pbkdf2_sha256$": "pbkdf2_sha256"}
-            scheme = next((name for prefix, name in prefixes.items() if stored_hash.startswith(prefix)), "unknown")
+            prefixes = {
+                "$argon2id$": "argon2id",
+                "$2a$": "bcrypt",
+                "$2b$": "bcrypt",
+                "$2y$": "bcrypt",
+                "pbkdf2_sha256$": "pbkdf2_sha256",
+            }
+            scheme = next(
+                (
+                    name
+                    for prefix, name in prefixes.items()
+                    if stored_hash.startswith(prefix)
+                ),
+                "unknown",
+            )
         if scheme == "argon2id":
             try:
                 return self.argon2.verify(stored_hash, password)
@@ -40,8 +52,12 @@ class ExistingPasswordVerifier:
                 iterations = int(rounds)
                 if algorithm != "pbkdf2_sha256" or iterations <= 0:
                     return False
-                digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), iterations)
+                digest = hashlib.pbkdf2_hmac(
+                    "sha256", password.encode(), salt.encode(), iterations
+                )
                 return hmac.compare_digest(base64.b64encode(digest).decode(), expected)
             except (ValueError, UnicodeError):
                 return False
-        raise NotImplementedError(f"Неизвестная схема хеша {scheme}. Настройте PasswordVerifier.")
+        raise NotImplementedError(
+            f"Неизвестная схема хеша {scheme}. Настройте PasswordVerifier."
+        )

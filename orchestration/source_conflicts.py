@@ -31,7 +31,9 @@ CONFLICT_PROMPT = """Найди взаимоисключающие утверж�
 """
 
 
-async def resolve_source_conflicts(rows: list[dict], weights: SourceWeights, llm: ModelClient) -> list[dict]:
+async def resolve_source_conflicts(
+    rows: list[dict], weights: SourceWeights, llm: ModelClient
+) -> list[dict]:
     if not weights.customized:
         return []
     counts: Counter = Counter()
@@ -41,34 +43,74 @@ async def resolve_source_conflicts(rows: list[dict], weights: SourceWeights, llm
         group = source_group(row["source_type"], row["content"])
         if group and counts[group] < 5:
             key = row["source_id"]
-            candidates[key] = {"source_id": key, "title": row["title"], "content": row["content"][:1000],
-                               "source_type": row["source_type"]}
+            candidates[key] = {
+                "source_id": key,
+                "title": row["title"],
+                "content": row["content"][:1000],
+                "source_type": row["source_type"],
+            }
             counts[group] += 1
             groups[key] = group
     if len(counts) < 2:
         return []
     try:
-        result = await llm.generate(SourceConflicts, CONFLICT_PROMPT, {"sources": list(candidates.values())}, {},
-                                    flash=True, temperature=0.0)
+        result = await llm.generate(
+            SourceConflicts,
+            CONFLICT_PROMPT,
+            {"sources": list(candidates.values())},
+            {},
+            flash=True,
+            temperature=0.0,
+        )
     except (OpenAIError, TimeoutError, RuntimeError, ValidationError) as error:
-        logging.getLogger(__name__).warning("Сравнение источников по весам недоступно (%s).", type(error).__name__)
+        logging.getLogger(__name__).warning(
+            "Сравнение источников по весам недоступно (%s).", type(error).__name__
+        )
         return []
     decisions = []
     seen = set()
     for pair in result.pairs:
-        left, right = candidates.get(pair.left_source_id), candidates.get(pair.right_source_id)
-        left_quote, right_quote = normalized(pair.left_quote), normalized(pair.right_quote)
-        if (not left or not right or groups[pair.left_source_id] == groups[pair.right_source_id]
-                or left_quote == right_quote or left_quote not in normalized(left["content"])
-                or right_quote not in normalized(right["content"])):
+        left, right = (
+            candidates.get(pair.left_source_id),
+            candidates.get(pair.right_source_id),
+        )
+        left_quote, right_quote = (
+            normalized(pair.left_quote),
+            normalized(pair.right_quote),
+        )
+        if (
+            not left
+            or not right
+            or groups[pair.left_source_id] == groups[pair.right_source_id]
+            or left_quote == right_quote
+            or left_quote not in normalized(left["content"])
+            or right_quote not in normalized(right["content"])
+        ):
             continue
-        key = frozenset(((pair.left_source_id, left_quote), (pair.right_source_id, right_quote)))
+        key = frozenset(
+            ((pair.left_source_id, left_quote), (pair.right_source_id, right_quote))
+        )
         if key in seen:
             continue
         seen.add(key)
         left_weight = getattr(weights, groups[pair.left_source_id])
         right_weight = getattr(weights, groups[pair.right_source_id])
-        preferred = left if left_weight > right_weight else right if right_weight > left_weight else None
-        decisions.append({**pair.model_dump(), "preferred_source_id": preferred["source_id"] if preferred else None,
-                          "preferred_quote": (pair.left_quote if preferred is left else pair.right_quote) if preferred else None})
+        preferred = (
+            left
+            if left_weight > right_weight
+            else right
+            if right_weight > left_weight
+            else None
+        )
+        decisions.append(
+            {
+                **pair.model_dump(),
+                "preferred_source_id": preferred["source_id"] if preferred else None,
+                "preferred_quote": (
+                    pair.left_quote if preferred is left else pair.right_quote
+                )
+                if preferred
+                else None,
+            }
+        )
     return decisions

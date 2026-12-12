@@ -5,12 +5,20 @@ from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 
-from storage.database import DEFAULT_APP_DATABASE_URL, LEGACY_CHECKPOINT_PATH, postgres_dsn
+from storage.database import (
+    DEFAULT_APP_DATABASE_URL,
+    LEGACY_CHECKPOINT_PATH,
+    postgres_dsn,
+)
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8-sig", extra="ignore",
-                                      hide_input_in_errors=True)
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8-sig",
+        extra="ignore",
+        hide_input_in_errors=True,
+    )
 
     app_database_url: str = Field(default=DEFAULT_APP_DATABASE_URL, repr=False)
     user_database_url: str = ""
@@ -35,15 +43,21 @@ class Settings(BaseSettings):
     user_roles_table: str = "user_roles"
     user_role_user_id_column: str = "user_id"
     user_role_value_column: str = "role"
-    role_map: dict[str, str] = Field(default_factory=lambda: {
-        "teacher": "teacher", "methodologist": "teacher", "expert": "expert", "admin": "admin", "program_head": "program_head",
-    })
+    role_map: dict[str, str] = Field(
+        default_factory=lambda: {
+            "teacher": "teacher",
+            "methodologist": "teacher",
+            "expert": "expert",
+            "admin": "admin",
+            "program_head": "program_head",
+        }
+    )
     hash_scheme: str = "auto"
     allow_rehash_on_login: bool = False
     session_signing_key: SecretStr
     app_env: Literal["development", "production"] = "development"
     checkpoint_url: str = Field(default="", repr=False)
-    public_origin: str = "http://localhost:8501"
+    public_origin: str = "http://localhost:8080"
     business_coverage_threshold: float = Field(default=0.6, ge=0, le=1)
     science_coverage_threshold: float = Field(default=0.6, ge=0, le=1)
     gap_weak_weight: float = Field(default=0.4, ge=0, le=1)
@@ -63,21 +77,36 @@ class Settings(BaseSettings):
     employer_careers_enabled: bool = True
 
     def retry_delays(self) -> list[float]:
-        return [float(part) for part in self.draft_retry_delays.split(",") if part.strip()]
+        return [
+            float(part) for part in self.draft_retry_delays.split(",") if part.strip()
+        ]
 
     @model_validator(mode="after")
     def validate_auth(self) -> "Settings":
         backend = make_url(self.app_database_url).get_backend_name()
         if not self.checkpoint_url:
-            self.checkpoint_url = (postgres_dsn(self.app_database_url) if backend in {"postgres", "postgresql"}
-                                   else LEGACY_CHECKPOINT_PATH)
+            self.checkpoint_url = (
+                postgres_dsn(self.app_database_url)
+                if backend in {"postgres", "postgresql"}
+                else LEGACY_CHECKPOINT_PATH
+            )
         if len(self.session_signing_key.get_secret_value()) < 32:
             raise ValueError("SESSION_SIGNING_KEY должен содержать минимум 32 символа.")
         if self.allow_rehash_on_login:
-            raise ValueError("Rehash требует отдельного подтверждённого legacy-адаптера записи.")
+            raise ValueError(
+                "Rehash требует отдельного подтверждённого legacy-адаптера записи."
+            )
         if self.app_env == "production":
             origin = urlsplit(self.public_origin)
-            if (origin.scheme not in {"http", "https"} or not origin.hostname or origin.username is not None
-                    or origin.path not in {"", "/"} or origin.query or origin.fragment):
-                raise ValueError("PUBLIC_ORIGIN должен быть адресом HTTP или HTTPS без пути и параметров.")
+            if (
+                origin.scheme not in {"http", "https"}
+                or not origin.hostname
+                or origin.username is not None
+                or origin.path not in {"", "/"}
+                or origin.query
+                or origin.fragment
+            ):
+                raise ValueError(
+                    "PUBLIC_ORIGIN должен быть адресом HTTP или HTTPS без пути и параметров."
+                )
         return self

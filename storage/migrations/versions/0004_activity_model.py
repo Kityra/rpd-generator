@@ -1,8 +1,7 @@
 """Модель деятельности профессии и таблицы программы."""
 
-from alembic import op
 import sqlalchemy as sa
-
+from alembic import op
 
 revision = "0004_activity_model"
 down_revision = "0003_model_calls"
@@ -18,9 +17,17 @@ def upgrade() -> None:
 
     bind = op.get_bind()
     existing = set(sa.inspect(bind).get_table_names())
-    Base.metadata.create_all(bind, tables=[Base.metadata.tables[name] for name in ACTIVITY_TABLES
-                                           if name not in existing])
+    Base.metadata.create_all(
+        bind,
+        tables=[
+            Base.metadata.tables[name]
+            for name in ACTIVITY_TABLES
+            if name not in existing
+        ],
+    )
 
 
 def downgrade() -> None:
-    raise RuntimeError("Миграция additive. Удаление данных выполняется отдельной согласованной миграцией.")
+    raise RuntimeError(
+        "Миграция additive. Удаление данных выполняется отдельной согласованной миграцией."
+    )
