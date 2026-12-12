@@ -1,6 +1,7 @@
 """Shared visual elements and saved workflow states for both portals."""
 
 import asyncio
+from base64 import b64encode
 from html import escape
 from pathlib import Path
 
@@ -74,9 +75,44 @@ def portal_style():
 def portal_brand():
     portal_style()
     st.html(
-        '<div class="portal-brand"><span class="portal-mark" aria-hidden="true"></span>'
+        '<div class="portal-brand">'
         "<span>Проектирование программ и курсов</span></div>"
     )
+
+
+def portal_profile(name: str):
+    initials = "".join(part[0] for part in name.split()[:2]).upper()
+    st.sidebar.html(
+        '<div class="portal-profile">'
+        f'<span aria-hidden="true">{escape(initials)}</span>'
+        f'<strong>{escape(name)}</strong></div>'
+    )
+
+
+def empty_courses():
+    folder = """
+          <svg xmlns="http://www.w3.org/2000/svg" width="112" height="88" viewBox="0 0 112 88" aria-hidden="true" fill="none">
+            <ellipse cx="56" cy="78" rx="44" ry="5" fill="#e2e8f0"/>
+            <path d="M17 65V23a5 5 0 0 1 5-5h22l9 9h36a5 5 0 0 1 5 5v33z" fill="#1e40af"/>
+            <g stroke-width="2" stroke-linejoin="round">
+              <rect x="34" y="12" width="48" height="52" rx="4" fill="#dbeafe" stroke="#93b9f9" transform="rotate(10 58 38)"/>
+              <g transform="rotate(-6 52 36)">
+                <rect x="28" y="8" width="48" height="52" rx="4" fill="white" stroke="#93b9f9"/>
+                <path d="M37 20h15m-15 7h30m-30 7h23" stroke="#5183de" stroke-linecap="round"/>
+              </g>
+              <path d="M13 44a4 4 0 0 1 4-5h78a4 4 0 0 1 4 5l-6 28a5 5 0 0 1-5 4H24a5 5 0 0 1-5-4z" fill="#dbeafe" stroke="#3973df"/>
+              <path d="M47 51h18" stroke="#3973df" stroke-linecap="round"/>
+            </g>
+          </svg>
+    """
+    image = b64encode(folder.encode()).decode()
+    st.html(f"""
+        <div class="portal-empty">
+          <img src="data:image/svg+xml;base64,{image}" alt="" width="112" height="88">
+          <strong>Курсов пока нет</strong>
+          <p>Выберите «Создать курс» в меню, чтобы добавить первый курс.</p>
+        </div>
+    """)
 
 
 def status_badge(status: str) -> str:

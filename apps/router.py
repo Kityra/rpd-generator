@@ -15,7 +15,7 @@ CABINETS = (
 
 def main():
     st.set_page_config(
-        page_title="Проектирование программ", layout="wide", initial_sidebar_state=200
+        page_title="Проектирование программ", layout="wide", initial_sidebar_state=224
     )
     pages = {
         "teacher": st.Page(
@@ -30,14 +30,17 @@ def main():
 
     def landing():
         portal_brand()
-        st.title("Выберите кабинет")
-        st.caption(
-            "Модель деятельности профессии, проверенная экспертами, — основа программы и РПД."
-        )
-        for key, title, description in CABINETS:
-            with st.container(border=True, key=f"portal-card-cabinet-{key}"):
-                st.page_link(pages[key], label=title, icon=":material/arrow_forward:")
-                st.caption(description)
+        with st.container(key="cabinet-picker"):
+            st.title("Выберите кабинет")
+            st.caption(
+                "Модель деятельности профессии, проверенная экспертами, — основа программы и РПД."
+            )
+            for col, (key, title, description) in zip(st.columns(2), CABINETS):
+                with col.container(border=True, key=f"portal-card-cabinet-{key}"):
+                    icon = "school" if key == "teacher" else "fact_check"
+                    st.markdown(f":material/{icon}:")
+                    st.page_link(pages[key], label=title, icon=":material/arrow_forward:")
+                    st.caption(description)
 
     home = st.Page(landing, title="Проектирование программ", default=True)
     boundary = st.Page(

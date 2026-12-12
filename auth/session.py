@@ -168,25 +168,26 @@ async def require_role(
     )
     user = await service.authenticate(token)
     if user is None:
-        if login_title:
-            st.title(login_title)
-        default_email = default_password = ""
-        settings = service.settings
-        if settings.app_env == "development" and settings.local_users_file:
-            default_email, default_password = "head@demo.local", "demo-head-2026"
-            if roles == {"expert"} and st.checkbox("Использовать демо-аккаунт эксперта"):
-                default_email, default_password = "expert@demo.local", "demo-expert-2026"
-        with st.form("login"):
-            email = st.text_input("Логин", value=default_email)
-            password = st.text_input("Пароль", value=default_password, type="password")
-            submitted = st.form_submit_button("Войти")
-        if submitted:
-            try:
-                token = await service.login(email, password, ip, agent)
-                st.session_state["session_token"] = token
-                st.rerun()
-            except PermissionError as error:
-                st.error(str(error))
+        with st.container(key="portal-signin"):
+            if login_title:
+                st.title(login_title)
+            default_email = default_password = ""
+            settings = service.settings
+            if settings.app_env == "development" and settings.local_users_file:
+                default_email, default_password = "head@demo.local", "demo-head-2026"
+                if roles == {"expert"} and st.checkbox("Использовать демо-аккаунт эксперта"):
+                    default_email, default_password = "expert@demo.local", "demo-expert-2026"
+            with st.form("login"):
+                email = st.text_input("Логин", value=default_email, autocomplete="username")
+                password = st.text_input("Пароль", value=default_password, type="password", autocomplete="current-password")
+                submitted = st.form_submit_button("Войти", width="stretch")
+            if submitted:
+                try:
+                    token = await service.login(email, password, ip, agent)
+                    st.session_state["session_token"] = token
+                    st.rerun()
+                except PermissionError as error:
+                    st.error(str(error))
         st.stop()
     with account if account is not None else st.sidebar:
         if account is not None:

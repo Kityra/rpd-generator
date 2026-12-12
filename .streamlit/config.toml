@@ -10,13 +10,14 @@ gatherUsageStats = false
 showErrorDetails = "none"
 
 [theme]
-primaryColor = "#315596"
-backgroundColor = "#E8F0FD"
-secondaryBackgroundColor = "#E0EBFC"
-textColor = "#193555"
+base = "light"
+primaryColor = "#1E40AF"
+backgroundColor = "#F8FAFC"
+secondaryBackgroundColor = "#F1F5F9"
+textColor = "#0F172A"
 font = "sans serif"
 
 [theme.sidebar]
-backgroundColor = "#30528F"
-secondaryBackgroundColor = "#254274"
-textColor = "#FFFFFF"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#EFF6FF"
+textColor = "#1E293B"

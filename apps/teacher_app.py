@@ -12,7 +12,9 @@ from activity.rpd_bridge import origin_note
 from apps.boundary_review import boundary_review
 from apps.common import composer, portal, source_example
 from apps.head_app import render_management
-from apps.presentation import course_progress, source_weights_panel, status_badge
+from apps.presentation import (
+    course_progress, empty_courses, portal_profile, source_weights_panel, status_badge,
+)
 from apps.teacher_programs import knowledge_screen, my_disciplines
 from domain.export import (
     OUTLINE_LABEL,
@@ -115,7 +117,7 @@ def interview_results(interviews, registry):
 
 async def new_course(actor, factory):
     st.header("Новый курс")
-    with st.form("new_course"):
+    with st.container(key="course-editor"), st.form("new_course"):
         title = st.text_input("Курс или профессия", max_chars=300)
         institution = st.text_input("Вуз", max_chars=300)
         year = st.text_input("Учебный год", placeholder="2026/2027", max_chars=20)
@@ -785,7 +787,7 @@ async def render(actor, settings, factory, users):
         if any(course.id == requested for course in courses):
             st.session_state.update(screen="course", selected_course=requested)
         del st.query_params["course"]
-    st.sidebar.text(actor.display_name)
+    portal_profile(actor.display_name or actor.email)
     screen = st.session_state.get("screen", "list")
     if st.sidebar.button(
         f"Ваши курсы ({count})" if count else "Ваши курсы",
@@ -830,7 +832,16 @@ async def render(actor, settings, factory, users):
     ):
         st.session_state.update(screen="management", management_expanded=not expanded)
         st.rerun()
-    screen = st.session_state.get("screen", "list")
+    page = screen
+    if screen == "management":
+        page = f"management-{st.session_state.get('head_screen', 'professions')}"
+    elif screen == "course":
+        page = f"course-{st.session_state.get('selected_course')}"
+    with st.container(key=f"portal-page-{page}"):
+        await render_page(screen, expanded, actor, settings, factory, users, courses, notices)
+
+
+async def render_page(screen, expanded, actor, settings, factory, users, courses, notices):
     if screen == "management":
         await render_management(actor, factory, users, expanded=expanded)
         return
@@ -867,7 +878,7 @@ async def render(actor, settings, factory, users):
             return
     st.header("Ваши курсы")
     if not courses:
-        st.info("Курсов пока нет. Выберите «Создать курс» в меню.")
+        empty_courses()
     with st.container(key="course-workspace"):
         for offset in range(0, len(courses), 2):
             for column, course in zip(

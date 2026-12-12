@@ -5,6 +5,7 @@ import streamlit as st
 from sqlalchemy.exc import SQLAlchemyError
 from streamlit.components.v1 import declare_component
 
+from apps.presentation import portal_style
 from auth.settings import Settings
 from orchestration.clients import YandexModelClient
 from run_rpd import yandex_settings
@@ -83,6 +84,7 @@ async def guest_interview(settings: Settings, token: str) -> None:
 
 
 def main():
+    portal_style()
     st.title("Интервью по границам профессий")
     token = read_invite_fragment(default=None, key="boundary_invite_fragment")
     if not token:

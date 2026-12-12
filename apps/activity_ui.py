@@ -54,15 +54,14 @@ def flag_chip(text: str) -> str:
     return f'<span class="am-chip am-chip--flag">{escape(text)}</span>'
 
 
-def kpis(items: list[tuple[str, str]]) -> None:
-    st.html(
-        '<div class="am-kpis">'
-        + "".join(
-            f'<div class="am-kpi"><b>{escape(str(value))}</b><span>{escape(label)}</span></div>'
-            for value, label in items
+def kpis(items: list[tuple], *, tones=()) -> None:
+    cards = []
+    for index, (value, label) in enumerate(items):
+        tone = tones[index] if tones and value not in (0, "—") else "neutral"
+        cards.append(
+            f'<div class="am-kpi am-{tone}"><b>{escape(str(value))}</b><span>{escape(label)}</span></div>'
         )
-        + "</div>"
-    )
+    st.html('<div class="am-kpis">' + "".join(cards) + "</div>")
 
 
 def status_bar(statuses: dict[str, int]) -> str:

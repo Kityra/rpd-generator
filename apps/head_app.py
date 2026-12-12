@@ -208,7 +208,8 @@ async def screen_model(factory):
             (statuses["preliminary"], "предварительно"),
             (statuses["disputed"], "спорно"),
             (statuses["rejected"], "отклонено"),
-        ]
+        ],
+        tones=("good", "waiting", "waiting", "bad"),
     )
     tabs = st.tabs(["Модель", "Спорные", "Отклонено", "Гипотезы", "Дополнительно"])
     with tabs[0]:
@@ -608,6 +609,34 @@ async def screen_sources(actor, factory):
             st.rerun()
 
 
+def control_list(tasks, votes):
+    controls = {key: task for key, task in tasks.items() if task["is_control"]}
+    if not controls:
+        st.caption("Контрольных карточек пока нет.")
+        return
+    respondents = {key: set() for key in controls}
+    for vote in votes:
+        task = controls.get(vote.item_id)
+        if task and vote.item_version == task["version"]:
+            respondents[vote.item_id].add(vote.expert_id)
+
+    rows = []
+    for key, task in controls.items():
+        kind = "Чужая задача"
+        if task["control_kind"] != "foreign":
+            original = tasks.get(task["duplicate_of"], {}).get("name", "—")
+            kind = f"Дубль задачи «{original}»"
+        count = len(respondents[key])
+        metrics = task["metrics"]["experts"]
+        yes = f"{metrics['k']} из {metrics['n']}" if metrics["n"] else "—"
+        rows.append(
+            f'<li><div>{escape(task["name"])}<small>{escape(kind)}</small></div>'
+            f'<div><small>Ответили</small><b class="{"answered" if count else "pending"}">{count}</b></div>'
+            f'<div><small>«Да» из надёжных</small><strong>{yes}</strong></div></li>'
+        )
+    st.html('<ul class="am-controls">' + "".join(rows) + "</ul>")
+
+
 async def screen_experts(actor, factory, users):
     st.header("Эксперты")
     profession = await choose_profession(factory)
@@ -640,7 +669,8 @@ async def screen_experts(actor, factory, users):
                 (first if round_number == 1 else second, f"прошли раунд {round_number}"),
                 (content["experts"]["reliable"] if content else "—", "надёжных"),
                 (len(content["experts"]["excluded"]) if content else "—", "исключено"),
-            ]
+            ],
+            tones=("neutral", "good", "good", "bad"),
         )
     else:
         st.info("Пока никто не приглашён.")
@@ -710,24 +740,20 @@ async def screen_experts(actor, factory, users):
                 )
             )
     if content:
-        controls = [task for task in content["tasks"].values() if task["is_control"]]
-        st.subheader(f"Контрольные карточки ({len(controls)})")
-        st.caption(
-            "Около 10 % карточек анкеты. Эксперт не знает, какие из них контрольные. «Чужая» задача — правильный "
-            "ответ «Нет»; дубль — ответ должен совпасть с ответом на оригинал."
+        st.subheader(
+            "Контрольные карточки",
+            help=(
+                "Около 10 % карточек анкеты — контрольные. Эксперт не знает, какие именно. "
+                "На «чужую» задачу ожидается ответ «Нет». Ответ на дубль должен совпасть "
+                "с ответом на исходную задачу."
+            ),
         )
-        for task in controls:
-            kind = (
-                "чужая задача"
-                if task["control_kind"] == "foreign"
-                else f"дубль задачи «{content['tasks'].get(task['duplicate_of'], {}).get('name', '—')}»"
-            )
-            experts_metrics = task["metrics"]["experts"]
-            st.write(
-                f"«{task['name']}» — {kind}; ответили «да» {experts_metrics['k']} из {experts_metrics['n']} надёжных."
-            )
         with st.form("control"):
-            text = st.text_input("Новая контрольная карточка (формулировка)")
+            text = st.text_input(
+                "Новая контрольная карточка (формулировка)",
+                placeholder="Проверяет качество ткани",
+                help="Опишите одно действие вне профессии или перефразируйте задачу и выберите её оригинал ниже.",
+            )
             originals = {
                 key: task["name"]
                 for key, task in content["tasks"].items()
@@ -743,6 +769,7 @@ async def screen_experts(actor, factory, users):
             if st.form_submit_button("Добавить карточку"):
                 await store.add_control(factory, actor, profession.id, text, duplicate)
                 st.rerun()
+        control_list(content["tasks"], votes)
         if not originals:
             return
         st.subheader("Голоса по задачам")
@@ -797,7 +824,7 @@ async def program_form(actor, factory, professions, program=None):
         item["profession_id"]: item["weight"]
         for item in (program.target_professions if program else [])
     }
-    with st.form(f"program-{program.id if program else 'new'}"):
+    with st.container(key="program-editor"), st.form(f"program-{program.id if program else 'new'}"):
         name = st.text_input(
             "Название программы",
             value=program.name if program else "",
@@ -1731,6 +1758,7 @@ async def screen_export(actor, factory):
 
 async def render_management(actor, factory, users, *, expanded=True):
     screen = st.session_state.get("head_screen", "professions")
+    st.html('<div class="portal-path">Управление программами</div>')
     if expanded:
         with st.sidebar.container(key="management-menu", gap=None):
             for key, (label, icon) in SCREENS.items():
